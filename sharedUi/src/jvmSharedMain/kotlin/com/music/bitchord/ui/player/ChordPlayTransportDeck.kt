@@ -136,22 +136,25 @@ fun PivMusicTransportDeck(
             )
         }
 
-        // Central Organic Glowing Play/Pause Halo
+        // Central translucent Play/Pause control. The layered glass treatment
+        // changes only presentation; transport callbacks and playback state
+        // remain untouched.
         Box(
             modifier = Modifier
-                .size(70.dp)
+                .size(82.dp)
                 .graphicsLayer {
                     scaleX = playScale
                     scaleY = playScale
                 }
                 .shadow(
-                    elevation = 16.dp,
+                    elevation = 18.dp,
                     shape = CircleShape,
                     spotColor = primaryColor.copy(alpha = 0.75f),
                     ambientColor = primaryColor.copy(alpha = 0.4f),
                 )
+                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                 .clip(CircleShape)
-                .background(primaryColor)
+                .background(primaryColor.copy(alpha = 0.48f))
                 .clickable(
                     interactionSource = playInteraction,
                     indication = null,
@@ -161,13 +164,21 @@ fun PivMusicTransportDeck(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            if (isLoading) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(primaryColor.copy(alpha = 0.34f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isLoading) {
                 CircularProgressIndicator(
                     color = MaterialTheme.colorScheme.onPrimary,
                     strokeWidth = 3.dp,
                     modifier = Modifier.size(30.dp),
                 )
-            } else {
+                } else {
                 Icon(
                     painter = painterResource(
                         if (isPlaying) Res.drawable.ic_player_pause else Res.drawable.ic_player_play,
@@ -176,6 +187,7 @@ fun PivMusicTransportDeck(
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(36.dp),
                 )
+                }
             }
         }
 
