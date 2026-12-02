@@ -39,6 +39,8 @@ jobs:
           sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.2" "build-tools;37.0.0" "ndk;27.0.12077973" "ndk;28.2.13676358" "cmake;3.22.1"
 
       - name: Build signed universal APK
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx8g\ -XX:MaxMetaspaceSize=2g\ -Dfile.encoding=UTF-8
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleProdRelease --no-daemon --stacktrace
