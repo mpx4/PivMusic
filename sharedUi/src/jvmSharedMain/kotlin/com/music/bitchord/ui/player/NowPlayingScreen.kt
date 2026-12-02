@@ -3415,39 +3415,47 @@ fun NowPlayingScreen(
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    // Beside the credits rather than down in the toggle row:
-                    // liking is about *this song*, and the row below is about
-                    // how the queue plays. Guests get nothing to tap, since
-                    // there's no account to record it against — and neither
-                    // does a local file or a finished download, which carries
-                    // no YouTube identity to rate.
-                    if (signedIn && song.localUri == null) {
-                        val liked = likeStatus == LikeStatus.LIKE
+                    // The actions remain the same controls, but travel as one
+                    // glass capsule like the upstream player. Keeping the
+                    // existing CircleGlyphs inside preserves their haptics,
+                    // active heart state, accessibility labels, and visibility rules.
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(28.dp))
+                            .padding(horizontal = 5.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // Liking remains beside the credits rather than in the
+                        // queue controls below. Guests still get no like action.
+                        if (signedIn && song.localUri == null) {
+                            val liked = likeStatus == LikeStatus.LIKE
+                            CircleGlyph(
+                                icon = if (liked) BitChordIcons.HeartFilled else BitChordIcons.Heart,
+                                contentDescription = stringResource(
+                                    if (liked) Res.string.remove_from_liked else Res.string.like,
+                                ),
+                                onClick = onToggleLike,
+                                active = liked,
+                                haptic = if (liked) Haptic.ToggleOff else Haptic.ToggleOn,
+                            )
+                        }
+                        if (onAddToPlaylist != null && (song.localUri == null || isModernOrVinyl)) {
+                            CircleGlyph(
+                                icon = Icons.Rounded.PlaylistAdd,
+                                contentDescription = stringResource(Res.string.add_to_playlist),
+                                onClick = onAddToPlaylist,
+                                haptic = Haptic.Tap,
+                            )
+                        }
                         CircleGlyph(
-                            icon = if (liked) BitChordIcons.HeartFilled else BitChordIcons.Heart,
-                            contentDescription = stringResource(
-                                if (liked) Res.string.remove_from_liked else Res.string.like,
-                            ),
-                            onClick = onToggleLike,
-                            active = liked,
-                            haptic = if (liked) Haptic.ToggleOff else Haptic.ToggleOn,
+                            icon = if (showRevertCue) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.MoreHoriz,
+                            contentDescription = stringResource(Res.string.more),
+                            onClick = onOpenMenu,
                         )
-                        Spacer(Modifier.width(8.dp))
                     }
-                    if (onAddToPlaylist != null && (song.localUri == null || isModernOrVinyl)) {
-                        CircleGlyph(
-                            icon = Icons.Rounded.PlaylistAdd,
-                            contentDescription = stringResource(Res.string.add_to_playlist),
-                            onClick = onAddToPlaylist,
-                            haptic = Haptic.Tap,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    CircleGlyph(
-                        icon = if (showRevertCue) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.MoreHoriz,
-                        contentDescription = stringResource(Res.string.more),
-                        onClick = onOpenMenu,
-                    )
                 }
 
                 // [lyricsOpen] asked first: a close has already hidden the
@@ -4099,5 +4107,4 @@ private fun CanvasLyricStrip(
         )
     }
 }
-
 
