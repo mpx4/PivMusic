@@ -1321,8 +1321,8 @@
     <string name="shelf_other_desc">Genre spotlights, moods &amp; other discoveries</string>
 
     
-    <string name="design_style_pivmusic">PivMusic Modern</string>
-    <string name="design_style_pivmusic_desc">Atmospheric glowing glass, vibrant palettes, tactile controls, and dynamic discovery</string>
+    <string name="design_style_chordplay">PivMusic Modern</string>
+    <string name="design_style_chordplay_desc">Atmospheric glowing glass, vibrant palettes, tactile controls, and dynamic discovery</string>
     <string name="design_style_classic">Classic</string>
     <string name="design_style_classic_desc">Original Apple Music-inspired monochrome dark UI, standard player, and default shelves</string>
 
@@ -1514,13 +1514,13 @@
     <string name="shelves_empty_feed_hint">Open Home once so live feed sections load here alongside your pinned cards.</string>
 
     
-    <string name="pivmusic_pass_unnamed">PivMusic Listener</string>
-    <string name="pivmusic_pass_stub">PIVMUSIC PASS</string>
-    <string name="pivmusic_pass_pass_no">PASS NO.</string>
-    <string name="pivmusic_pass_tier">ACCESS</string>
-    <string name="pivmusic_pass_tier_listener">LISTENER</string>
-    <string name="pivmusic_pass_since">SINCE</string>
-    <string name="pivmusic_pass_device">ON THIS DEVICE · PRIVATE</string>
+    <string name="chordplay_pass_unnamed">PivMusic Listener</string>
+    <string name="chordplay_pass_stub">PIVMUSIC PASS</string>
+    <string name="chordplay_pass_pass_no">PASS NO.</string>
+    <string name="chordplay_pass_tier">ACCESS</string>
+    <string name="chordplay_pass_tier_listener">LISTENER</string>
+    <string name="chordplay_pass_since">SINCE</string>
+    <string name="chordplay_pass_device">ON THIS DEVICE · PRIVATE</string>
     <string name="onboarding_name_title">Welcome to PivMusic</string>
     <string name="onboarding_name_subtitle">Set your listener name for this device — private, local, and requires no account.</string>
     <string name="onboarding_welcome_subtitle">Pure music, open-source &amp; ad-free — join the community or make it yours.</string>
@@ -1572,8 +1572,8 @@
     <string name="community_hub">PivMusic Message</string>
     <string name="community_hub_subtitle">Message from the developer &amp; community links</string>
     <string name="extra_section">Extra</string>
-    <string name="pivmusic_repo_tile_title">PivMusic</string>
-    <string name="pivmusic_repo_tile_subtitle">GitHub Repo</string>
+    <string name="chordplay_repo_tile_title">PivMusic</string>
+    <string name="chordplay_repo_tile_subtitle">GitHub Repo</string>
     <string name="dev_profile_tile_title">Dev Profile</string>
     <string name="developer_role_subtitle">@code4nigel • Lead Developer &amp; Maintainer</string>
     <string name="reddit_community_desc">WhatsApp • Join discussion &amp; requests</string>
