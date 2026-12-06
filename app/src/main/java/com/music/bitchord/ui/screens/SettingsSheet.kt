@@ -508,7 +508,7 @@ private fun SettingsHub(
                     SettingsSection.DRIVE_BACKUP -> "google drive backup cloud sync identity restore devices"
                     SettingsSection.DRIVE_DEVICES -> "google drive devices restore device"
                     SettingsSection.ADVANCED_PERFORMANCE -> "advance advanced experimental performance 120hz refresh rate display smoothness reduce blur reduce animations live previews preview automix cpu nerd stats diagnostics enable logging log crash bug report"
-                    SettingsSection.SUPPORT -> "support community reddit r/chordplay subreddit feedback github code4nigel repository developer profile shivanshu yadav extra chordplay message welcome setup onboarding pass"
+                    SettingsSection.SUPPORT -> "support community whatsapp feedback github mpx4 repository developer profile yan extra pivmusic message welcome setup onboarding pass"
                     SettingsSection.LANGUAGE -> "language location country region app language locale translate english"
                     SettingsSection.INTEGRATIONS -> "account sign in out google youtube music scrobble last.fm lastfm listenbrainz listen together discord rpc spotify"
                     SettingsSection.ABOUT -> "miscellaneous about chordplay version updates release notes github developer licenses open source credits notices third party bitchord upstream replay welcome setup onboarding"
@@ -1898,7 +1898,7 @@ private fun rememberGlobalSettings(): List<GlobalSettingItem> {
         ),
         GlobalSettingItem(
             title = stringResource(R.string.github_repository),
-            subtitle = "github.com/code4nigel/ChordPlay",
+            subtitle = "github.com/mpx4/PivMusic",
             section = SettingsSection.SUPPORT,
             icon = Icons.Rounded.OpenInNew,
             queryTarget = stringResource(R.string.github_repository),
@@ -1914,11 +1914,11 @@ private fun rememberGlobalSettings(): List<GlobalSettingItem> {
         ),
         GlobalSettingItem(
             title = stringResource(R.string.developer_profile),
-            subtitle = "github.com/code4nigel",
+            subtitle = "github.com/mpx4",
             section = SettingsSection.SUPPORT,
             icon = Icons.Rounded.Person,
             queryTarget = stringResource(R.string.developer_profile),
-            keywords = listOf("developer", "profile", "author", "shivanshu yadav", "shivanshu", "nigel", "code4nigel"),
+            keywords = listOf("developer", "profile", "author", "yan", "mpx4"),
         ),
         GlobalSettingItem(
             title = stringResource(R.string.replay_welcome_setup),
@@ -2173,7 +2173,7 @@ private fun SettingsColophon(
                 }
 
                 Text(
-                    text = "by Shivanshu (code4nigel)",
+                    text = "by Yan (mpx4)",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

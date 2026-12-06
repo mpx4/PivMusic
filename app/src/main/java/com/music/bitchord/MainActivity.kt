@@ -3131,11 +3131,7 @@ private fun BitChordApp(
                 songActions = song
             },
             onShareSong = {
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.videoId}")
-                }
-                context.startActivity(Intent.createChooser(sendIntent, song.title))
+                shareTrack(context, song)
             },
             onAddToPlaylist = {
                 viewModel.loadPlaylists()
@@ -5465,11 +5461,7 @@ private fun BitChordApp(
             // tablet the player is visible whatever the menu was opened from.
             val fromPlayer = menuFromPlayer
             val share: () -> Unit = {
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.videoId}")
-                }
-                context.startActivity(Intent.createChooser(sendIntent, song.title))
+                shareTrack(context, song)
                 songActions = null
             }
             // Navigating has to take the player down with the sheet, or the
@@ -6626,6 +6618,33 @@ private fun BitChordApp(
             onDismissConfirmJioSaavn = { confirmJioSaavn = false },
         )
     }
+}
+
+private fun shareTrack(context: Context, song: Song) {
+    val url = "https://music.youtube.com/watch?v=${song.videoId}"
+    val shareText = buildString {
+        append(song.title)
+        if (song.artist.isNotBlank()) append(" — ${song.artist}")
+        append("\n")
+        append(url)
+    }
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TITLE, song.title)
+        putExtra(Intent.EXTRA_TEXT, shareText)
+        // Apps that support HTML share metadata can use the same cover URL
+        // immediately, while WhatsApp and similar apps still fetch the link
+        // preview from YouTube Music using EXTRA_TEXT.
+        song.thumbnailUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let { coverUrl ->
+            val safeTitle = song.title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            val safeArtist = song.artist.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            putExtra(
+                Intent.EXTRA_HTML_TEXT,
+                "<p><strong>$safeTitle</strong><br>$safeArtist</p><a href=\"$url\">$url</a><br><img src=\"$coverUrl\" alt=\"$safeTitle\">",
+            )
+        }
+    }
+    context.startActivity(Intent.createChooser(sendIntent, song.title))
 }
 
 private fun tween(durationMillis: Int) =

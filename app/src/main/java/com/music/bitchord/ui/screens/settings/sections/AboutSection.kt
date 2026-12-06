@@ -126,7 +126,7 @@ fun AboutSection(
 
         val showUpdate = matchesSearch(
             searchQuery,
-            "Check for Updates", "Install Update", "Version $version", "ChordPlay",
+            "Check for Updates", "Install Update", "Version $version", "PivMusic",
             "update", "version", "download",
         )
         val showReplay = matchesSearch(
@@ -157,7 +157,7 @@ fun AboutSection(
         val showGithub = matchesSearch(
             searchQuery,
             stringResource(R.string.github_repository),
-            "code4nigel/ChordPlay",
+            "mpx4/PivMusic",
             "github", "source", "issues",
         )
         val showReleases = matchesSearch(
@@ -169,7 +169,7 @@ fun AboutSection(
         val showDevProfile = matchesSearch(
             searchQuery,
             stringResource(R.string.developer_profile),
-            "code4nigel",
+            "mpx4",
             "developer", "profile", "author", "nigel",
         )
         val showLicenses = matchesSearch(
@@ -430,7 +430,7 @@ fun AboutSection(
                             SettingsRow(
                                 icon = Icons.Rounded.OpenInNew,
                                 title = stringResource(R.string.github_repository),
-                                subtitle = "code4nigel/ChordPlay",
+                                subtitle = "mpx4/PivMusic",
                                 onClick = {
                                     runCatching {
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpx4/PivMusic")))
@@ -460,10 +460,10 @@ fun AboutSection(
                             SettingsRow(
                                 icon = Icons.Rounded.OpenInNew,
                                 title = stringResource(R.string.developer_profile),
-                                subtitle = "github.com/code4nigel",
+                                subtitle = "github.com/mpx4",
                                 onClick = {
                                     runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/code4nigel")))
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpx4")))
                                     }
                                 },
                             )
@@ -504,12 +504,12 @@ fun AboutSection(
                             textDecoration = TextDecoration.Underline,
                         ),
                     )
-                    append("ChordPlay $version by Shivanshu (code4nigel)\n")
+                    append("PivMusic $version by Yan (mpx4)\n")
                     withLink(LinkAnnotation.Url("https://github.com/mpx4/PivMusic", linkStyles)) {
                         append("GitHub")
                     }
                     append("   ")
-                    withLink(LinkAnnotation.Url("https://github.com/code4nigel", linkStyles)) {
+                    withLink(LinkAnnotation.Url("https://github.com/mpx4", linkStyles)) {
                         append("Developer")
                     }
                     append("   ")
