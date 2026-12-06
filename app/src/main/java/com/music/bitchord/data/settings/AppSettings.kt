@@ -1,6 +1,23 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.data.settings
 
+import com.music.bitchord.data.settings.CanvasProvider
+import com.music.bitchord.data.settings.CoverAnimationMode
+import com.music.bitchord.data.settings.MiniPlayerTimelineStyle
+import com.music.bitchord.data.settings.PlayerWaveStyle
+import com.music.bitchord.data.settings.TrackAudioWaveform
 import com.music.bitchord.data.webdav.update
+import com.music.bitchord.data.LocalMediaRepository
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
@@ -9,11 +26,21 @@ import android.net.NetworkCapabilities
 import androidx.media3.common.Player
 import com.music.bitchord.BuildConfig
 import com.music.bitchord.auth.AuthStore
+import com.music.bitchord.auth.EncryptedPrefs
+import com.music.bitchord.data.canvas.CanvasRepository
 import com.music.bitchord.data.canvas.SpotifyToken
 import com.music.bitchord.data.lyrics.LyricsSource
 import com.music.bitchord.data.sources.SourceKind
+import com.music.bitchord.playback.LocalPlaybackVolume
 import com.music.bitchord.playback.EqLayout
 import com.music.bitchord.playback.EqualizerPreset
+import com.music.bitchord.ui.player.LyricsCustomStyle
+import com.music.bitchord.ui.player.LyricsFontChoice
+import com.music.bitchord.ui.player.LyricsSizeScale
+import com.music.bitchord.ui.player.LyricsStyleManager
+import com.music.bitchord.ui.player.LyricsWeightChoice
+import com.music.bitchord.data.model.HomeShelfSlot
+import com.music.bitchord.data.model.LiveStationCategory
 import com.music.bitchord.data.model.ShelfItem
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,6 +50,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 
 /**
@@ -67,6 +102,39 @@ enum class OutputPcmMode(val label: String) {
 }
 
 /**
+ * Volume contour used when manual Crossfade blends outgoing and incoming tracks.
+ */
+enum class CrossfadeCurve(val title: String) {
+    /** Smooth equal-power S-curve (default). */
+    SMOOTH_S("Smooth S-Curve"),
+    /** Holds the outgoing track louder longer before fading out. */
+    SUBTLE_HOLD("Subtle Hold"),
+    /** Eases the outgoing track out faster while bringing the incoming track in gently. */
+    GENTLE_EASE("Gentle Ease"),
+    ;
+
+    fun incomingGain(progress: Float): Float {
+        val p = progress.coerceIn(0f, 1f)
+        val halfPi = (kotlin.math.PI / 2.0)
+        return when (this) {
+            SMOOTH_S -> kotlin.math.sin(p * halfPi).toFloat()
+            SUBTLE_HOLD -> kotlin.math.sin(Math.pow(p.toDouble(), 1.15) * halfPi).toFloat()
+            GENTLE_EASE -> kotlin.math.sin(Math.pow(p.toDouble(), 1.65) * halfPi).toFloat()
+        }
+    }
+
+    fun outgoingGain(progress: Float): Float {
+        val p = progress.coerceIn(0f, 1f)
+        val halfPi = (kotlin.math.PI / 2.0)
+        return when (this) {
+            SMOOTH_S -> kotlin.math.cos(p * halfPi).toFloat()
+            SUBTLE_HOLD -> kotlin.math.cos(Math.pow(p.toDouble(), 1.75) * halfPi).toFloat()
+            GENTLE_EASE -> kotlin.math.cos(Math.pow(p.toDouble(), 0.58) * halfPi).toFloat()
+        }
+    }
+}
+
+/**
  * What to keep when a track is saved to the device.
  *
  * Deliberately not [AudioQuality]. That enum budgets a *stream*, and is priced
@@ -104,6 +172,19 @@ enum class DownloadQuality(
 }
 
 /**
+ * Preferred container/encoding format when saving tracks via the Download button.
+ *
+ * - [AUTO]: Default behavior (WebM/Opus privately, M4A when exported to Music/ChordPlay, lossless/best from sources).
+ * - [M4A]: Requests YouTube's native AAC-in-MP4 (`requireM4a = true`) with zero re-encoding.
+ * - [MP3]: Saves source MP3 directly or transcodes decoded audio via native LAME with ID3v2 tags.
+ */
+enum class DownloadFormat {
+    AUTO,
+    M4A,
+    MP3,
+}
+
+/**
  * Visual design system identity:
  * - [CHORDPLAY]: Modern elevated atmospheric aesthetic, glowing glass, vibrant palettes, and tactile controls.
  * - [CLASSIC_BITCHORD]: 100% faithful backward compatibility to original monochrome dark Apple Music aesthetic.
@@ -111,16 +192,16 @@ enum class DownloadQuality(
 // AppDesignStyle is defined in PlayerEnums.kt (shared module) for multiplatform access.
 
 /**
- * Curated atmospheric colorways for the PivMusic Modern design system.
+ * Curated atmospheric colorways for the ChordPlay Modern design system.
  */
-enum class PivMusicPalette(
+enum class ChordPlayPalette(
     val label: String,
     val detail: String,
     val primaryColorHex: Long,
     val secondaryColorHex: Long,
 ) {
     CHORDPLAY_CRIMSON(
-        label = "PivMusic Crimson",
+        label = "ChordPlay Crimson",
         detail = "Iconic ruby crimson, neon rose and velvety obsidian",
         primaryColorHex = 0xFFFD3F69,
         secondaryColorHex = 0xFFFF5277,
@@ -171,7 +252,39 @@ data class CustomPalette(
     val secondaryHex: Long,
     val backgroundHex: Long,
     val surfaceHex: Long,
+    val artworkUrl: String? = null,
 )
+
+/** A root page the bottom navigation bar can show. [id] matches MainActivity's TAB_* keys. */
+enum class NavPage(val id: Int) {
+    HOME(0),
+    RADIO(1),
+    LIBRARY(2),
+    SEARCH(3),
+    PODCASTS(4),
+    ;
+
+    companion object {
+        val pillPages = listOf(HOME, RADIO, PODCASTS, LIBRARY)
+        val defaultOrder = pillPages
+    }
+}
+
+/** One entry in an ordered list where each entry can also be switched off. */
+data class OrderedToggle<T>(val item: T, val enabled: Boolean)
+
+enum class KeepScreenOnDuration(val durationMs: Long?) {
+    ONE_MINUTE(60_000L),
+    FIVE_MINUTES(5 * 60_000L),
+    FIFTEEN_MINUTES(15 * 60_000L),
+    INDEFINITELY(null),
+}
+
+enum class DockStyle(val label: String) {
+    NORMAL("Normal"),
+    ADAPTIVE("Adaptive"),
+    LIQUID("Liquid Glass"),
+}
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System"), LIGHT("Light"), DARK("Dark")
@@ -227,6 +340,21 @@ enum class SongSort {
 object AppSettings {
 
     private lateinit var prefs: SharedPreferences
+    private lateinit var secretPrefs: SharedPreferences
+    private lateinit var appContext: Context
+
+    /** Tracks whether the one-time Diwali celebration popup has been dismissed. */
+    val diwaliPopupShown = MutableStateFlow(false)
+
+    /** Tracks timestamp when the community & developer popup was last dismissed. */
+    val communityPopupDismissedTimeMs = MutableStateFlow(0L)
+
+    /** Persistent seasonal festival states cached on disk. */
+    val festivalActive = MutableStateFlow(false)
+    val festivalId = MutableStateFlow("diwali_2026")
+    val festivalThemeType = MutableStateFlow("diwali")
+    val festivalLogoDecorationUrl = MutableStateFlow<String?>(null)
+    val festivalQuote = MutableStateFlow("")
 
     /** Only for the Discord, WebDAV and SMB secrets — everything else on here is plain prefs. */
     private lateinit var authStore: AuthStore
@@ -262,6 +390,9 @@ object AppSettings {
      */
     val downloadQuality = MutableStateFlow(DownloadQuality.LOSSLESS)
 
+    /** Container / encoder preference applied to downloaded tracks. */
+    val downloadFormat = MutableStateFlow(DownloadFormat.AUTO)
+
     /**
      * Refuse to start a download while the connection charges for data.
      *
@@ -287,8 +418,18 @@ object AppSettings {
      */
     val exportDownloads = MutableStateFlow(false)
 
+    val saveToCustomDownloadLocation = MutableStateFlow(false)
+    val customDownloadLocationUri = MutableStateFlow<String?>(null)
+    val downloadLyricsOffline = MutableStateFlow(false)
+    val neverAskDownloadLyricsOffline = MutableStateFlow(false)
+
     /** Whether the active network charges for data. `null` while offline. */
     val meteredConnection = MutableStateFlow<Boolean?>(null)
+
+    /** User-controlled offline mode: blocks remote streaming, upgrades, sync, and presence. */
+    val offlineMode = MutableStateFlow(false)
+    val spokenPlaybackSpeed = MutableStateFlow(1.0f)
+    val podcastVideoEnabled = MutableStateFlow(false)
 
     // `losslessAudio` used to live here, behind a "Prefer lossless" switch on
     // the Sources screen. It is gone: sources are asked for their best and each
@@ -298,6 +439,7 @@ object AppSettings {
     // which now reads [effectiveAudioQuality] and nothing else.
 
     val crossfadeSeconds = MutableStateFlow(0)
+    val crossfadeCurve = MutableStateFlow(CrossfadeCurve.SMOOTH_S)
 
     /**
      * Lets Automix's analyzer decide the transition's timing and length
@@ -310,6 +452,10 @@ object AppSettings {
      * See [com.music.bitchord.playback.smart.TransitionPlanner].
      */
     val smartFadeEnabled = MutableStateFlow(false)
+    val automixTempoMatching = MutableStateFlow(false)
+    val activeSmartFadeEnabled = MutableStateFlow(false)
+    val activeAutomixTempoMatching = MutableStateFlow(false)
+    private var queueAutomix: Pair<Boolean, Boolean>? = null
 
     /** The CPU budget used by Beat This! and vocal analysis for Automix. */
     val automixPerformanceMode = MutableStateFlow(AutomixPerformanceMode.BALANCED)
@@ -345,6 +491,12 @@ object AppSettings {
 
     /** Skip loudness normalization while the active output is the phone's own speaker. */
     val loudnessOffOnSpeaker = MutableStateFlow(true)
+
+    /** Cuts local output volume by 85% (-16.5 dB) across every volume step for ultra-quiet listening. */
+    val extraLowVolume = MutableStateFlow(false)
+
+    /** Fades active playback smoothly in on play and out on pause; enabled by default. */
+    val smoothPause = MutableStateFlow(true)
 
     /**
      * Whether a source offering a Dolby Atmos rendition is allowed to serve it.
@@ -419,15 +571,36 @@ object AppSettings {
     val playbackSpeed = MutableStateFlow(1.0f)
     val themeMode = MutableStateFlow(ThemeMode.DARK)
     val appDesignStyle = MutableStateFlow(AppDesignStyle.CHORDPLAY)
-    val colorPalette = MutableStateFlow(PivMusicPalette.DYNAMIC_ARTWORK)
+    val colorPalette = MutableStateFlow(ChordPlayPalette.DYNAMIC_ARTWORK)
+    val amoledDarkMode = MutableStateFlow(false)
+    val appFontChoice = MutableStateFlow(AppFontChoice.APPLE_SF_PRO)
+    val videoQuality = MutableStateFlow(VideoQuality.AUTO)
 
     /** Currently playing track artwork URL for dynamic artwork theming. */
     val activeTrackArtworkUrl = MutableStateFlow<String?>(null)
 
+    /** Currently playing track title for dynamic UI and preview cards. */
+    val activeTrackTitle = MutableStateFlow<String?>(null)
+
+    /** Currently playing track artist for dynamic UI and preview cards. */
+    val activeTrackArtist = MutableStateFlow<String?>(null)
+
+    /** Whether live preview cards are rendered in settings sub-pages (Appearance, Playback, Lyrics). */
+    val showSettingsLivePreviews = MutableStateFlow(true)
+
+    /** Whether to keep the screen awake while ChordPlay is in the foreground. */
+    val keepScreenOn = MutableStateFlow(false)
+
+    /** How long after the last interaction the screen stays awake when [keepScreenOn] is enabled. */
+    val keepScreenOnDuration = MutableStateFlow(KeepScreenOnDuration.FIVE_MINUTES)
+
+    /** Whether known AI music acts are hidden from Home, Search, mixes, and radio. */
+    val hideAiMusic = MutableStateFlow(false)
+
     /** Custom saved palettes frozen from dynamic artwork or manually preserved. */
     val customPalettes = MutableStateFlow<List<CustomPalette>>(emptyList())
 
-    /** Currently active custom palette ID, or null if using a standard [PivMusicPalette]. */
+    /** Currently active custom palette ID, or null if using a standard [ChordPlayPalette]. */
     val activeCustomPaletteId = MutableStateFlow<String?>(null)
 
     /** Pinned items in the Home Speed Dial grid. */
@@ -445,14 +618,47 @@ object AppSettings {
     /** Put the playing track's codec, bitrate and sample rate on the player. */
     val showNerdStats = MutableStateFlow(false)
 
-    /** Freezes the main player's mesh gradient instead of letting it drift/crossfade. */
+    /** Selected performance profile (`AUTO` resolves dynamically from device hardware). */
+    val performanceProfile = MutableStateFlow(PerformanceProfile.AUTO)
+
+    /** Hardware tier resolved when [performanceProfile] is [PerformanceProfile.AUTO]. */
+    val autoDeviceTier = MutableStateFlow(PerformanceTier.BALANCED)
+
+    /** Combined effective policy observed by UI, refresh-rate, and optional audio/canvas gates. */
+    val performancePolicy = MutableStateFlow(EffectivePerformancePolicy())
+
+    /** Freezes continuous/infinite decorative animations while leaving light UI transitions enabled. */
+    val disableInfiniteLoops = MutableStateFlow(false)
+
+    /** Idle frame interval in ms for continuous decorative canvases (`0L` = full rate, `33L` = ~30fps, `Long.MAX_VALUE` = static). */
+    val idleAnimationFrameMs = MutableStateFlow(EffectivePerformancePolicy.DEFAULT_BALANCED_IDLE_FRAME_MS)
+
+    /** Optional link that adjusts Automix CPU mode, Canvas video, and Live Blur with [performanceProfile]. */
+    val linkAutomixAndCanvas = MutableStateFlow(false)
+
+    private var reduceBlurOverride: Boolean? = null
+    private var reduceAnimationOverride: Boolean? = null
+
+    /** Full reduced-motion mode (snaps sheets/tabs/dock and stops continuous animations). */
     val reduceAnimation = MutableStateFlow(false)
 
-    /** Requests a sustained high-refresh UI. Off keeps Android's automatic policy. */
+    /** Derived true only when the active policy resolves to [PerformanceTier.HIGH]. */
     val highPerformanceMode = MutableStateFlow(false)
 
-    /** Preferred UI refresh rate while [highPerformanceMode] is enabled. */
+    /** Preferred UI refresh rate ceiling (or pinned rate in [PerformanceTier.HIGH]). */
     val performanceRefreshRate = MutableStateFlow(DEFAULT_PERFORMANCE_REFRESH_RATE)
+
+    /** UI display density scale factor (0.50f = 50% to 1.25f = 125%). 1.0f is native. */
+    val displayDensityScale = MutableStateFlow(DEFAULT_DISPLAY_DENSITY_SCALE)
+
+    /** Multiplier for player-to-queue and player-to-lyrics animation speed (0.5x to 2.0x). */
+    val playerAnimationSpeed = MutableStateFlow(DEFAULT_PLAYER_ANIMATION_SPEED)
+
+    /** Multiplier for miniplayer-to-player expand and minimize animation speed (0.5x to 2.0x). */
+    val miniplayerAnimationSpeed = MutableStateFlow(DEFAULT_MINIPLAYER_ANIMATION_SPEED)
+
+    /** Order and visibility of the bottom navigation bar's pill tabs (Search stays pinned at the end). */
+    val navTabs = MutableStateFlow(NavPage.defaultOrder.map { OrderedToggle(it, true) })
 
     /** Stop playback when the app is swiped away from the recent apps screen. */
     val stopOnTaskRemoved = MutableStateFlow(false)
@@ -462,6 +668,9 @@ object AppSettings {
 
     /** Hides the "Playing from" / "Played by" caption at the top of the main player. */
     val hideSongStatus = MutableStateFlow(false)
+
+    /** Hides the one-line inline lyrics preview strip on the main player screen. */
+    val hideLyricsPreview = MutableStateFlow(false)
 
     /** Swiping a song row plays it next instead of adding it to the end of the queue. */
     val swipeToPlayNext = MutableStateFlow(false)
@@ -476,14 +685,32 @@ object AppSettings {
      */
     val preferMusicOnly = MutableStateFlow(false)
 
+    /** Hides music video shelves and cards from the Home feed. */
+    val hideHomeVideos = MutableStateFlow(false)
+
+    /** Shows music video artwork in square 1:1 tiles rather than 16:9 cards. */
+    val squareVideoThumbnails = MutableStateFlow(false)
+
+    /** Edge-to-edge full-bleed video banner with soft bottom fade (like full-screen artwork). */
+    val videoFullBleed = MutableStateFlow(true)
+
+    /** Video scaling: false = Fit (letterboxed to keep full frame), true = Fill/Zoom (crop to fill). */
+    val videoFill = MutableStateFlow(false)
+
     /** Analyzes audio waveform/envelope to align matching playback moment between versions. */
     val smartVersionAlignment = MutableStateFlow(true)
 
     /** Drops haze blur (status bar, mini player, bottom fade, lyrics focus) for a solid-fill look. */
     val reduceDynamicBlur = MutableStateFlow(false)
 
-    /** Real backdrop-sampled glass (blur, lens refraction) on the floating nav bar, Android 12+ only. */
+    /** Live backdrop blur behind animated artwork clips. Opt-in because continuous blur costs GPU work. */
+    val liveBlur = MutableStateFlow(false)
+
+    /** Navigation dock style. Defaults to [DockStyle.ADAPTIVE]. */
+    val dockStyle = MutableStateFlow(DockStyle.ADAPTIVE)
+    val adaptiveDockBlurIntensity = MutableStateFlow(DEFAULT_ADAPTIVE_DOCK_BLUR_INTENSITY)
     val liquidGlass = MutableStateFlow(false)
+    val liquidGlassIntensity = MutableStateFlow(0.75f)
 
     /** Blurs unfocused lyric lines, keeping the active line sharp. */
     val lyricsBlur = MutableStateFlow(true)
@@ -503,6 +730,12 @@ object AppSettings {
     val translationLanguage = MutableStateFlow("")
 
     /**
+     * Country whose YouTube Music catalogue to show (Settings > Language & location > Country):
+     * an ISO 3166 alpha-2 code (e.g. "IN", "DE", "US"), or blank for automatic.
+     */
+    val contentCountry = MutableStateFlow("")
+
+    /**
      * Plays a looping video behind the cover art on the player when one is
      * published for the track — Spotify's Canvas, Apple's motion artwork.
      *
@@ -511,6 +744,14 @@ object AppSettings {
      * but it is the better default, and most tracks resolve to no canvas at
      * all. See [CanvasRepository][com.music.bitchord.data.canvas.CanvasRepository].
      */
+    val coverAnimation = MutableStateFlow(CoverAnimationMode.DIRECTIONAL_SWEEP)
+    val miniPlayerTimelineStyle = MutableStateFlow(MiniPlayerTimelineStyle.AURORA_WAVE)
+    val playerWaveStyle = MutableStateFlow(PlayerWaveStyle.AURORA_SILK)
+    val playerElasticConfig = MutableStateFlow(PlayerElasticConfig())
+    val activeTrackWaveform = MutableStateFlow<TrackAudioWaveform?>(null)
+    val liveAudioLevel = MutableStateFlow(0f)
+    @Volatile
+    var onTrackWaveformRequested: ((trackId: String, durationMs: Long) -> Unit)? = null
     val animatedCanvas = MutableStateFlow(true)
 
     /**
@@ -527,13 +768,16 @@ object AppSettings {
      * That is the shape of the reported 8GB day: still art costs nothing
      * here and stays up regardless of this setting.
      */
-    val canvasOverCellular = MutableStateFlow(false)
+    val canvasOverCellular = MutableStateFlow(true)
 
     /** Automatically collapses the lower controls after Spotify Canvas settles. */
-    val spotifyCanvasAutoHide = MutableStateFlow(true)
+    val spotifyCanvasAutoHide = MutableStateFlow(false)
+
+    /** Ordered priority list of animated cover providers, tried in order until one matches. */
+    val canvasProviderOrder = MutableStateFlow(CanvasProvider.defaultOrder)
 
     /** Tries Spotify before Apple Music and the other animated-art providers. */
-    val prioritizeSpotifyCanvas = MutableStateFlow(false)
+    val prioritizeSpotifyCanvas = MutableStateFlow(true)
 
     /**
      * Blows the player's cover art out to a full-bleed banner running off the
@@ -546,6 +790,9 @@ object AppSettings {
      * [NowPlayingScreen][com.music.bitchord.ui.player.NowPlayingScreen].
      */
     val fullBleedArtwork = MutableStateFlow(true)
+
+    /** Tapping the artwork toggles between full-bleed and card layout. Default ON. */
+    val tapArtworkToToggleFullScreen = MutableStateFlow(true)
 
     /**
      * Puts v1.5's backdrop back on the player: four quantised blobs drifting
@@ -566,20 +813,25 @@ object AppSettings {
 
 
 
-    /** Player screen layout: Modern Ambient with breathing aura vs Classic Clean. */
+    /** Player screen layout: Modern Ambient with breathing aura vs Vinyl Turntable. */
     val playerLayoutMode = MutableStateFlow(PlayerLayoutMode.MODERN_AMBIENT)
+    val playerInterfaceStyle = MutableStateFlow(PlayerInterfaceStyle.WAVEPLAY)
 
     /** Presentation style for one-line lyrics in fullscreen Canvas / artwork mode. */
-    val fullscreenArtworkLyricsStyle = MutableStateFlow(FullscreenArtworkLyricsStyle.FLOATING_CAPSULE)
+    val fullscreenArtworkLyricsStyle = MutableStateFlow(FullscreenArtworkLyricsStyle.PLAYER_STRIP)
 
     /** Configurable swipe gesture action when swiping right on a track row. */
     val songSwipeRightAction = MutableStateFlow(SongSwipeAction.PLAY_NEXT)
 
     /** Configurable swipe gesture action when swiping left on a track row. */
     val songSwipeLeftAction = MutableStateFlow(SongSwipeAction.ADD_TO_QUEUE)
+    val songSwipeLeftCustomized = MutableStateFlow(false)
 
     /** Breathing artwork aura animation behind the cover during playback. */
     val enableBreathingAura = MutableStateFlow(true)
+
+    /** Typography font scaling for landscape and In-Car / Android Auto mode. */
+    val landscapeFontScale = MutableStateFlow(LandscapeFontScale.LARGE)
 
     /** Restores the expanded player to the surface the listener left open. */
     val lastPlayerScreen = MutableStateFlow(LastPlayerScreen.MAIN)
@@ -631,7 +883,7 @@ object AppSettings {
      * default: the cache is an implementation detail most people never need
      * to look inside.
      */
-    val showCacheFolder = MutableStateFlow(false)
+    val showCacheFolder = MutableStateFlow(true)
 
     // ── Replay ──────────────────────────────────────────────────────────────
 
@@ -662,7 +914,32 @@ object AppSettings {
     val homeRecentsViewType = MutableStateFlow(LibraryViewType.LIST)
     val librarySort = MutableStateFlow(LibrarySort.DEFAULT)
     val libraryViewMode = MutableStateFlow(LibraryViewMode.GRID)
-    val speedDialLayoutMode = MutableStateFlow(SpeedDialLayoutMode.TWO_BY_THREE)
+    val speedDialLayoutMode = MutableStateFlow(SpeedDialLayoutMode.THREE_BY_THREE)
+    val speedDialSource = MutableStateFlow(SpeedDialSource.SMART_BLEND)
+    val speedDialTileStyle = MutableStateFlow(SpeedDialTileStyle.FROSTED_GLASS)
+    val speedDialShowLabels = MutableStateFlow(true)
+    val speedDialLabelOverrides = MutableStateFlow<Set<String>>(emptySet())
+    val speedDialShowPinBadge = MutableStateFlow(true)
+    val speedDialShowMixes = MutableStateFlow(true)
+    val speedDialShowArtists = MutableStateFlow(false)
+    val speedDialShowChordWave = MutableStateFlow(true)
+    val hiddenSpeedDialIds = MutableStateFlow<Set<String>>(emptySet())
+    /** Saved Home section order by real feed title or [HomeShelfSlot] token; empty means feed default. */
+    val homeShelfOrder = MutableStateFlow<List<String>>(emptyList())
+    /** Home sections hidden by title or [HomeShelfSlot] token; Quick picks stays hidden by default until enabled. */
+    val hiddenHomeShelves = MutableStateFlow(setOf(DEFAULT_QUICK_PICKS_SHELF_TITLE))
+    /** Podcast sections order by title or [PodcastShelfSlot] token; empty means feed default. */
+    val podcastShelfOrder = MutableStateFlow<List<String>>(emptyList())
+    /** Podcast sections hidden by title or [PodcastShelfSlot] token. */
+    val hiddenPodcastShelves = MutableStateFlow<Set<String>>(emptySet())
+    /** Whether the ChordPlay Melody entry card is shown on Home. */
+    val homeMelodyVisible = MutableStateFlow(true)
+    /** Whether the Replay entry card is shown on Home. */
+    val homeReplayVisible = MutableStateFlow(true)
+    /** Whether the Replay stat cards are shown at the top of Library. */
+    val libraryReplayVisible = MutableStateFlow(true)
+    /** How listening time totals are formatted across Library cards and Replay. */
+    val replayDurationFormat = MutableStateFlow(ReplayDurationFormat.MINUTES)
 
     /**
      * Each album/playlist page's track-list order, keyed by browse id —
@@ -715,7 +992,7 @@ object AppSettings {
      */
     val pinnedPlaylists = MutableStateFlow<List<String>>(emptyList())
 
-    /** Playlists created within PivMusic so they can be visually distinguished from imported/cloud lists. */
+    /** Playlists created within ChordPlay so they can be visually distinguished from imported/cloud lists. */
     val chordplayPlaylistIds = MutableStateFlow<Set<String>>(emptySet())
 
     fun addChordplayPlaylistId(playlistId: String) {
@@ -873,11 +1150,70 @@ object AppSettings {
      * one here was a measurable slice of cold start.
      */
     fun init(context: Context, authStore: AuthStore) {
-        prefs = context.getSharedPreferences("bitchord_settings", Context.MODE_PRIVATE)
+        appContext = context.applicationContext
+        prefs = appContext.getSharedPreferences("bitchord_settings", Context.MODE_PRIVATE)
+        secretPrefs = EncryptedPrefs.open(appContext, "bitchord_auth", "bitchord_auth_plain")
         this.authStore = authStore
-        com.music.bitchord.data.spotify.LocalPlaylistStore.init(context)
+        com.music.bitchord.data.spotify.LocalPlaylistStore.init(appContext)
         readAll()
-        watchConnection(context)
+        com.music.bitchord.data.aimusic.HideAiMusic.init(appContext, hideAiMusic.value)
+        watchConnection(appContext)
+    }
+
+    private fun ensureSecretPrefs() {
+        if (!this::secretPrefs.isInitialized && this::appContext.isInitialized) {
+            secretPrefs = EncryptedPrefs.open(appContext, "bitchord_auth", "bitchord_auth_plain")
+        }
+    }
+
+    private fun migrateSecretsFromPlainPrefs() {
+        if (!this::prefs.isInitialized) return
+        ensureSecretPrefs()
+        if (!this::secretPrefs.isInitialized) return
+        val canDeletePlain = EncryptedPrefs.isEncrypted(secretPrefs)
+        val prefsEditor = prefs.edit()
+        var prefsDirty = false
+        for (key in SECRETS) {
+            if (!prefs.contains(key)) continue
+            val legacy = prefs.getString(key, null)
+            if (legacy.isNullOrBlank()) {
+                prefsEditor.remove(key)
+                prefsDirty = true
+                continue
+            }
+            val existing = secretPrefs.getString(key, null)
+            if (existing.isNullOrBlank()) {
+                val written = secretPrefs.edit().putString(key, legacy).commit() &&
+                    secretPrefs.getString(key, null) == legacy
+                if (written && canDeletePlain) {
+                    prefsEditor.remove(key)
+                    prefsDirty = true
+                }
+            } else if (canDeletePlain) {
+                prefsEditor.remove(key)
+                prefsDirty = true
+            }
+        }
+        if (prefsDirty) prefsEditor.apply()
+    }
+
+    private fun readSecret(key: String): String {
+        if (this::secretPrefs.isInitialized) {
+            val value = secretPrefs.getString(key, null)
+            if (!value.isNullOrEmpty()) return value
+        }
+        return if (this::prefs.isInitialized) prefs.getString(key, "").orEmpty() else ""
+    }
+
+    private fun writeSecret(key: String, value: String) {
+        if (this::secretPrefs.isInitialized) {
+            secretPrefs.edit().apply {
+                if (value.isEmpty()) remove(key) else putString(key, value)
+            }.apply()
+        }
+        if (this::prefs.isInitialized && prefs.contains(key)) {
+            prefs.edit().remove(key).apply()
+        }
     }
 
     /**
@@ -897,6 +1233,7 @@ object AppSettings {
     }
 
     private fun readAll() {
+        migrateSecretsFromPlainPrefs()
         migrateSingleQuality()
         audioQualityWifi.value = readQuality(KEY_QUALITY_WIFI)
         audioQualityCellular.value = readQuality(KEY_QUALITY_CELLULAR)
@@ -906,10 +1243,32 @@ object AppSettings {
         ).coerceIn(MIN_UPGRADE_LENGTH_SLACK_SECONDS, MAX_UPGRADE_LENGTH_SLACK_SECONDS)
         migrateDownloadQuality()
         downloadQuality.value = readDownloadQuality()
+        downloadFormat.value = readDownloadFormat()
         wifiOnlyDownloads.value = prefs.getBoolean(KEY_WIFI_ONLY_DOWNLOADS, true)
+        offlineMode.value = prefs.getBoolean(KEY_OFFLINE_MODE, false)
+        spokenPlaybackSpeed.value = prefs.getFloat(KEY_SPOKEN_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 3.0f)
+        podcastVideoEnabled.value = prefs.getBoolean(KEY_PODCAST_VIDEO_ENABLED, false)
         exportDownloads.value = prefs.getBoolean(KEY_EXPORT_DOWNLOADS, false)
+        saveToCustomDownloadLocation.value = prefs.getBoolean(KEY_SAVE_TO_CUSTOM_DOWNLOAD_LOCATION, false)
+        customDownloadLocationUri.value = prefs.getString(KEY_CUSTOM_DOWNLOAD_LOCATION_URI, null)
+        downloadLyricsOffline.value = prefs.getBoolean(KEY_DOWNLOAD_LYRICS_OFFLINE, false)
+        neverAskDownloadLyricsOffline.value = prefs.getBoolean(KEY_NEVER_ASK_DOWNLOAD_LYRICS_OFFLINE, false)
         crossfadeSeconds.value = prefs.getInt(KEY_CROSSFADE, 0)
-        smartFadeEnabled.value = prefs.getBoolean(KEY_SMART_FADE, false)
+        crossfadeCurve.value = runCatching {
+            CrossfadeCurve.valueOf(
+                prefs.getString(KEY_CROSSFADE_CURVE, CrossfadeCurve.SMOOTH_S.name)
+                    ?: CrossfadeCurve.SMOOTH_S.name,
+            )
+        }.getOrDefault(CrossfadeCurve.SMOOTH_S)
+        val rawSmartFade = prefs.getBoolean(KEY_SMART_FADE, false)
+        if (rawSmartFade && crossfadeSeconds.value > 0) {
+            crossfadeSeconds.value = 0
+            prefs.edit().putInt(KEY_CROSSFADE, 0).apply()
+        }
+        smartFadeEnabled.value = rawSmartFade
+        automixTempoMatching.value = prefs.getBoolean(KEY_AUTOMIX_TEMPO_MATCHING, smartFadeEnabled.value)
+        prefs.edit().putBoolean(KEY_AUTOMIX_TEMPO_MATCHING, automixTempoMatching.value).apply()
+        refreshActiveAutomix()
         automixPerformanceMode.value = runCatching {
             AutomixPerformanceMode.valueOf(
                 prefs.getString(KEY_AUTOMIX_PERFORMANCE_MODE, null) ?: AutomixPerformanceMode.BALANCED.name,
@@ -925,6 +1284,9 @@ object AppSettings {
         preferUsbDac.value = prefs.getBoolean(KEY_PREFER_USB_DAC, false)
         loudnessNormalization.value = prefs.getBoolean(KEY_LOUDNESS_NORMALIZATION, true)
         loudnessOffOnSpeaker.value = prefs.getBoolean(KEY_LOUDNESS_OFF_ON_SPEAKER, true)
+        extraLowVolume.value = prefs.getBoolean(KEY_EXTRA_LOW_VOLUME, false)
+        LocalPlaybackVolume.extraLowEnabled = extraLowVolume.value
+        smoothPause.value = prefs.getBoolean(KEY_SMOOTH_PAUSE, true)
         dolbyAtmos.value = prefs.getBoolean(KEY_DOLBY_ATMOS, true)
         spatialAudio.value = prefs.getBoolean(KEY_SPATIAL_AUDIO, false)
         equalizerEnabled.value = prefs.getBoolean(KEY_EQ_ENABLED, false)
@@ -943,54 +1305,172 @@ object AppSettings {
         }.getOrDefault(ThemeMode.DARK)
 
         colorPalette.value = runCatching {
-            PivMusicPalette.valueOf(prefs.getString(KEY_COLOR_PALETTE, null) ?: PivMusicPalette.DYNAMIC_ARTWORK.name)
-        }.getOrDefault(PivMusicPalette.DYNAMIC_ARTWORK)
+            ChordPlayPalette.valueOf(prefs.getString(KEY_COLOR_PALETTE, null) ?: ChordPlayPalette.DYNAMIC_ARTWORK.name)
+        }.getOrDefault(ChordPlayPalette.DYNAMIC_ARTWORK)
         autoplay.value = prefs.getBoolean(KEY_AUTOPLAY, true)
         shuffleEnabled.value = prefs.getBoolean(KEY_SHUFFLE_ENABLED, false)
         repeatMode.value = prefs.getInt(KEY_REPEAT_MODE, Player.REPEAT_MODE_OFF)
         showNerdStats.value = prefs.getBoolean(KEY_NERD_STATS, false)
-        reduceAnimation.value = prefs.getBoolean(KEY_REDUCE_ANIMATION, false)
-        highPerformanceMode.value = prefs.getBoolean(KEY_HIGH_PERFORMANCE_MODE, false)
         performanceRefreshRate.value = normalizePerformanceRefreshRate(
             prefs.getInt(KEY_PERFORMANCE_REFRESH_RATE, DEFAULT_PERFORMANCE_REFRESH_RATE),
         )
+        displayDensityScale.value = prefs.getFloat(KEY_DISPLAY_DENSITY_SCALE, DEFAULT_DISPLAY_DENSITY_SCALE)
+            .coerceIn(MIN_DISPLAY_DENSITY_SCALE, MAX_DISPLAY_DENSITY_SCALE)
+        playerAnimationSpeed.value = prefs.getFloat(KEY_PLAYER_ANIMATION_SPEED, DEFAULT_PLAYER_ANIMATION_SPEED)
+            .coerceIn(MIN_PLAYER_ANIMATION_SPEED, MAX_PLAYER_ANIMATION_SPEED)
+        miniplayerAnimationSpeed.value = prefs.getFloat(KEY_MINIPLAYER_ANIMATION_SPEED, DEFAULT_MINIPLAYER_ANIMATION_SPEED)
+            .coerceIn(MIN_MINIPLAYER_ANIMATION_SPEED, MAX_MINIPLAYER_ANIMATION_SPEED)
+        navTabs.value = readOrdered(
+            prefs.getString(KEY_NAV_TABS, null),
+            NavPage.pillPages,
+            NavPage.pillPages.toSet(),
+            defaultOrder = NavPage.defaultOrder,
+        ) { name -> NavPage.entries.firstOrNull { it.name == name } }.let(::ensureOneTab)
         stopOnTaskRemoved.value = prefs.getBoolean(KEY_STOP_ON_TASK_REMOVED, false)
         hideVolumeBar.value = prefs.getBoolean(KEY_HIDE_VOLUME_BAR, false)
         hideSongStatus.value = prefs.getBoolean(KEY_HIDE_SONG_STATUS, false)
+        hideLyricsPreview.value = prefs.getBoolean(KEY_HIDE_LYRICS_PREVIEW, false)
         swipeToPlayNext.value = prefs.getBoolean(KEY_SWIPE_TO_PLAY_NEXT, false)
         dontRepeatSuggestions.value = prefs.getBoolean(KEY_DONT_REPEAT_SUGGESTIONS, false)
         preferMusicOnly.value = prefs.getBoolean(KEY_PREFER_MUSIC_ONLY, false)
+        hideHomeVideos.value = prefs.getBoolean(KEY_HIDE_HOME_VIDEOS, false)
+        squareVideoThumbnails.value = prefs.getBoolean(KEY_SQUARE_VIDEO_THUMBNAILS, false)
+        videoFullBleed.value = prefs.getBoolean(KEY_VIDEO_FULL_BLEED, true)
+        videoFill.value = prefs.getBoolean(KEY_VIDEO_FILL, false)
         smartVersionAlignment.value = prefs.getBoolean(KEY_SMART_VERSION_ALIGNMENT, true)
-        reduceDynamicBlur.value = prefs.getBoolean(KEY_REDUCE_BLUR, false)
         liquidGlass.value = prefs.getBoolean(KEY_LIQUID_GLASS, false)
+        dockStyle.value = prefs.getString(KEY_DOCK_STYLE, null)?.let {
+            runCatching { DockStyle.valueOf(it) }.getOrNull()
+        } ?: if (liquidGlass.value) DockStyle.LIQUID else DockStyle.ADAPTIVE
+        adaptiveDockBlurIntensity.value = prefs.getFloat(
+            KEY_ADAPTIVE_DOCK_BLUR_INTENSITY,
+            DEFAULT_ADAPTIVE_DOCK_BLUR_INTENSITY,
+        ).coerceIn(0f, 1f)
+        liquidGlassIntensity.value = prefs.getFloat(KEY_LIQUID_GLASS_INTENSITY, 0.75f).coerceIn(0.1f, 1f)
         lyricsBlur.value = prefs.getBoolean(KEY_LYRICS_BLUR, true)
-        lyricsOffsetMs.value = prefs.getInt(KEY_LYRICS_OFFSET_MS, 0)
-            .coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
+        lyricsOffsetMs.value = 0
+        if (prefs.contains(KEY_LYRICS_OFFSET_MS)) {
+            prefs.edit().remove(KEY_LYRICS_OFFSET_MS).apply()
+        }
         translationLanguage.value = prefs.getString(KEY_TRANSLATION_LANGUAGE, "").orEmpty()
-        if (highPerformanceMode.value) {
-            reduceAnimation.value = false
-            reduceDynamicBlur.value = false
+        contentCountry.value = prefs.getString(KEY_CONTENT_COUNTRY, "").orEmpty()
+        val rawCoverAnim = prefs.getString(KEY_COVER_ANIMATION, null)
+        coverAnimation.value = when (rawCoverAnim) {
+            null -> CoverAnimationMode.DIRECTIONAL_SWEEP
+            "FADE", "THREE_D_FADE" -> {
+                prefs.edit().putString(KEY_COVER_ANIMATION, CoverAnimationMode.DIRECTIONAL_SWEEP.name).apply()
+                CoverAnimationMode.DIRECTIONAL_SWEEP
+            }
+            else -> runCatching { CoverAnimationMode.valueOf(rawCoverAnim) }
+                .getOrDefault(CoverAnimationMode.DIRECTIONAL_SWEEP)
+        }
+        val rawMiniPlayerTimeline = prefs.getString(KEY_MINIPLAYER_TIMELINE_STYLE, null)
+        miniPlayerTimelineStyle.value = if (rawMiniPlayerTimeline == null) {
+            MiniPlayerTimelineStyle.AURORA_WAVE
+        } else {
+            runCatching { MiniPlayerTimelineStyle.valueOf(rawMiniPlayerTimeline) }
+                .getOrDefault(MiniPlayerTimelineStyle.AURORA_WAVE)
+        }
+        val rawPlayerWaveStyle = prefs.getString(KEY_PLAYER_WAVE_STYLE, null)
+        playerWaveStyle.value = if (rawPlayerWaveStyle == null) {
+            PlayerWaveStyle.AURORA_SILK
+        } else {
+            runCatching { PlayerWaveStyle.valueOf(rawPlayerWaveStyle) }
+                .getOrDefault(PlayerWaveStyle.AURORA_SILK)
+        }
+        playerElasticConfig.value = PlayerElasticConfig(
+            enabled = prefs.getBoolean(KEY_PLAYER_ELASTIC_ENABLED, true),
+            podcastEnabled = prefs.getBoolean(KEY_PLAYER_ELASTIC_PODCAST_ENABLED, true),
+            playPillInteraction = prefs.getBoolean(KEY_PLAYER_ELASTIC_PLAY_PILL, true),
+            shuffle = prefs.getBoolean(KEY_PLAYER_ELASTIC_SHUFFLE, true),
+            previous = prefs.getBoolean(KEY_PLAYER_ELASTIC_PREVIOUS, true),
+            playPause = prefs.getBoolean(KEY_PLAYER_ELASTIC_PLAY_PAUSE, true),
+            next = prefs.getBoolean(KEY_PLAYER_ELASTIC_NEXT, true),
+            repeat = prefs.getBoolean(KEY_PLAYER_ELASTIC_REPEAT, true),
+            lyrics = prefs.getBoolean(KEY_PLAYER_ELASTIC_LYRICS, true),
+            qualityPill = prefs.getBoolean(KEY_PLAYER_ELASTIC_QUALITY_PILL, true),
+            queue = prefs.getBoolean(KEY_PLAYER_ELASTIC_QUEUE, true),
+        )
+        if (prefs.contains("cover_follows_automix")) {
+            prefs.edit().remove("cover_follows_automix").apply()
         }
         animatedCanvas.value = prefs.getBoolean(KEY_ANIMATED_CANVAS, true)
-        canvasOverCellular.value = prefs.getBoolean(KEY_CANVAS_OVER_CELLULAR, false)
-        spotifyCanvasAutoHide.value = prefs.getBoolean(KEY_SPOTIFY_CANVAS_AUTO_HIDE, true)
-        prioritizeSpotifyCanvas.value = prefs.getBoolean(KEY_PRIORITIZE_SPOTIFY_CANVAS, false)
+        canvasOverCellular.value = prefs.getBoolean(KEY_CANVAS_OVER_CELLULAR, true)
+        spotifyCanvasAutoHide.value = prefs.getBoolean(KEY_SPOTIFY_CANVAS_AUTO_HIDE, false)
+        canvasProviderOrder.value = if (prefs.contains(KEY_CANVAS_PROVIDER_ORDER)) {
+            CanvasProvider.parse(prefs.getString(KEY_CANVAS_PROVIDER_ORDER, null))
+        } else {
+            CanvasProvider.defaultOrder
+        }
+        prioritizeSpotifyCanvas.value =
+            canvasProviderOrder.value.firstOrNull() == CanvasProvider.SPOTIFY
         fullBleedArtwork.value = prefs.getBoolean(KEY_FULL_BLEED_ARTWORK, true)
+        tapArtworkToToggleFullScreen.value = prefs.getBoolean(KEY_TAP_TOGGLE_FULL_BLEED_ARTWORK, true)
         legacyMeshGradient.value = prefs.getBoolean(KEY_LEGACY_MESH_GRADIENT, false)
+        liveBlur.value = prefs.getBoolean(KEY_LIVE_BLUR, false)
+        readPerformanceState()
 
+        playerInterfaceStyle.value = runCatching {
+            PlayerInterfaceStyle.valueOf(prefs.getString(KEY_PLAYER_INTERFACE_STYLE, null) ?: PlayerInterfaceStyle.WAVEPLAY.name)
+        }.getOrDefault(PlayerInterfaceStyle.WAVEPLAY)
         playerLayoutMode.value = runCatching {
             PlayerLayoutMode.valueOf(prefs.getString(KEY_PLAYER_LAYOUT_MODE, null) ?: PlayerLayoutMode.MODERN_AMBIENT.name)
         }.getOrDefault(PlayerLayoutMode.MODERN_AMBIENT)
         fullscreenArtworkLyricsStyle.value = runCatching {
-            FullscreenArtworkLyricsStyle.valueOf(prefs.getString(KEY_FULLSCREEN_ARTWORK_LYRICS_STYLE, null) ?: FullscreenArtworkLyricsStyle.FLOATING_CAPSULE.name)
-        }.getOrDefault(FullscreenArtworkLyricsStyle.FLOATING_CAPSULE)
+            FullscreenArtworkLyricsStyle.valueOf(prefs.getString(KEY_FULLSCREEN_ARTWORK_LYRICS_STYLE, null) ?: FullscreenArtworkLyricsStyle.PLAYER_STRIP.name)
+        }.getOrDefault(FullscreenArtworkLyricsStyle.PLAYER_STRIP)
         songSwipeRightAction.value = runCatching {
             SongSwipeAction.valueOf(prefs.getString(KEY_SONG_SWIPE_RIGHT_ACTION, null) ?: SongSwipeAction.PLAY_NEXT.name)
         }.getOrDefault(SongSwipeAction.PLAY_NEXT)
         songSwipeLeftAction.value = runCatching {
             SongSwipeAction.valueOf(prefs.getString(KEY_SONG_SWIPE_LEFT_ACTION, null) ?: SongSwipeAction.ADD_TO_QUEUE.name)
         }.getOrDefault(SongSwipeAction.ADD_TO_QUEUE)
+        songSwipeLeftCustomized.value = prefs.contains(KEY_SONG_SWIPE_LEFT_ACTION)
         enableBreathingAura.value = prefs.getBoolean(KEY_ENABLE_BREATHING_AURA, true)
+        landscapeFontScale.value = runCatching {
+            LandscapeFontScale.valueOf(prefs.getString(KEY_LANDSCAPE_FONT_SCALE, null) ?: LandscapeFontScale.LARGE.name)
+        }.getOrDefault(LandscapeFontScale.LARGE)
+
+        val savedLyricsStyle = LyricsCustomStyle(
+            fontChoice = runCatching {
+                LyricsFontChoice.valueOf(prefs.getString(KEY_LYRICS_FONT_CHOICE, null) ?: "")
+            }.getOrDefault(LyricsFontChoice.DEFAULT),
+            sizeScale = runCatching {
+                LyricsSizeScale.valueOf(prefs.getString(KEY_LYRICS_SIZE_SCALE, null) ?: "")
+            }.getOrDefault(LyricsSizeScale.STANDARD),
+            customFontScale = if (prefs.contains(KEY_LYRICS_CUSTOM_FONT_SCALE)) {
+                prefs.getFloat(KEY_LYRICS_CUSTOM_FONT_SCALE, 1.0f)
+            } else null,
+            weightChoice = runCatching {
+                LyricsWeightChoice.valueOf(prefs.getString(KEY_LYRICS_WEIGHT_CHOICE, null) ?: "")
+            }.getOrDefault(LyricsWeightChoice.HEAVY),
+            centerAligned = prefs.getBoolean(KEY_LYRICS_CENTER_ALIGNED, false),
+            highlightPosition = runCatching {
+                com.music.bitchord.ui.player.LyricsHighlightPosition.valueOf(
+                    prefs.getString(KEY_LYRICS_HIGHLIGHT_POSITION, null) ?: ""
+                )
+            }.getOrDefault(com.music.bitchord.ui.player.LyricsHighlightPosition.UPPER_CENTER),
+            customFontName = prefs.getString(KEY_LYRICS_CUSTOM_FONT_NAME, null),
+            customFontPath = prefs.getString(KEY_LYRICS_CUSTOM_FONT_PATH, null),
+        )
+        LyricsStyleManager.setInitialStyle(savedLyricsStyle)
+        LyricsStyleManager.setPersister { style ->
+            val editor = prefs.edit()
+                .putString(KEY_LYRICS_FONT_CHOICE, style.fontChoice.name)
+                .putString(KEY_LYRICS_SIZE_SCALE, style.sizeScale.name)
+                .putString(KEY_LYRICS_WEIGHT_CHOICE, style.weightChoice.name)
+                .putBoolean(KEY_LYRICS_CENTER_ALIGNED, style.centerAligned)
+                .putString(KEY_LYRICS_HIGHLIGHT_POSITION, style.highlightPosition.name)
+                .putString(KEY_LYRICS_CUSTOM_FONT_NAME, style.customFontName)
+                .putString(KEY_LYRICS_CUSTOM_FONT_PATH, style.customFontPath)
+            val scale = style.customFontScale
+            if (scale != null) {
+                editor.putFloat(KEY_LYRICS_CUSTOM_FONT_SCALE, scale)
+            } else {
+                editor.remove(KEY_LYRICS_CUSTOM_FONT_SCALE)
+            }
+            editor.apply()
+        }
         lastPlayerScreen.value = runCatching {
             LastPlayerScreen.valueOf(
                 prefs.getString(KEY_LAST_PLAYER_SCREEN, null) ?: LastPlayerScreen.MAIN.name,
@@ -1000,18 +1480,18 @@ object AppSettings {
         lyricsSources.value = readLyricsSources()
         lyricsSourceOrder.value = readLyricsSourceOrder()
         prioritizeSyllableSync.value = prefs.getBoolean(KEY_PRIORITIZE_SYLLABLE_SYNC, false)
-        paxSenixApiKey.value = prefs.getString(KEY_PAXSENIX_API_KEY, "").orEmpty()
+        paxSenixApiKey.value = readSecret(KEY_PAXSENIX_API_KEY)
         com.music.bitchord.data.lyrics.PaxSenix.setApiKey(paxSenixApiKey.value)
         audioCacheLimitBytes.value = clampCacheLimit(prefs.getLong(KEY_CACHE_LIMIT, DEFAULT_CACHE_LIMIT_BYTES))
-        showCacheFolder.value = prefs.getBoolean(KEY_SHOW_CACHE_FOLDER, false)
+        showCacheFolder.value = prefs.getBoolean(KEY_SHOW_CACHE_FOLDER, true)
         lastfmEnabled.value = prefs.getBoolean(KEY_LASTFM_ENABLED, false)
         lastfmUsername.value = prefs.getString(KEY_LASTFM_USERNAME, "").orEmpty()
-        lastfmSessionKey.value = prefs.getString(KEY_LASTFM_SESSION_KEY, "").orEmpty()
-        lastfmApiKey.value = prefs.getString(KEY_LASTFM_API_KEY, "").orEmpty().ifBlank {
-            BuildConfig.LASTFM_API_KEY.ifBlank { "81ba3d57a612f71b6658d7b2e6fa0255" }
+        lastfmSessionKey.value = readSecret(KEY_LASTFM_SESSION_KEY)
+        lastfmApiKey.value = readSecret(KEY_LASTFM_API_KEY).ifBlank {
+            BuildConfig.LASTFM_API_KEY.trim()
         }
-        lastfmSecret.value = prefs.getString(KEY_LASTFM_SECRET, "").orEmpty().ifBlank {
-            BuildConfig.LASTFM_SECRET.ifBlank { "bfb0f6cf31b62302e4fb142d8bfcc061" }
+        lastfmSecret.value = readSecret(KEY_LASTFM_SECRET).ifBlank {
+            BuildConfig.LASTFM_SECRET.trim()
         }
         lastfmEndpoint.value = prefs.getString(KEY_LASTFM_ENDPOINT, "").orEmpty()
         lastfmScrobbleEnabled.value = prefs.getBoolean(KEY_LASTFM_SCROBBLE_ENABLED, false)
@@ -1021,9 +1501,9 @@ object AppSettings {
         scrobbleDelayPercent.value = prefs.getFloat(KEY_SCROBBLE_DELAY_PERCENT, 0.5f)
         scrobbleDelaySeconds.value = prefs.getInt(KEY_SCROBBLE_DELAY_SECONDS, 180)
         listenBrainzEnabled.value = prefs.getBoolean(KEY_LISTENBRAINZ_ENABLED, false)
-        listenBrainzToken.value = prefs.getString(KEY_LISTENBRAINZ_TOKEN, "").orEmpty()
+        listenBrainzToken.value = readSecret(KEY_LISTENBRAINZ_TOKEN)
         listenBrainzPrimaryArtistOnly.value = prefs.getBoolean(KEY_LISTENBRAINZ_PRIMARY_ARTIST_ONLY, false)
-        spotifySpdcToken.value = prefs.getString(KEY_SPOTIFY_SPDC_TOKEN, "").orEmpty()
+        spotifySpdcToken.value = readSecret(KEY_SPOTIFY_SPDC_TOKEN)
         replayGenres.value = prefs.getBoolean(KEY_REPLAY_GENRES, true)
         filterNonMusicAudio.value = prefs.getBoolean(KEY_FILTER_NON_MUSIC_AUDIO, true)
         localMusicSort.value = readLocalMusicSort(KEY_LOCAL_MUSIC_SORT)
@@ -1033,6 +1513,16 @@ object AppSettings {
         appDesignStyle.value = prefs.getString(KEY_APP_DESIGN_STYLE, null)
             ?.let { saved -> runCatching { AppDesignStyle.valueOf(saved) }.getOrNull() }
             ?: AppDesignStyle.CHORDPLAY
+        showSettingsLivePreviews.value = prefs.getBoolean(KEY_SHOW_SETTINGS_LIVE_PREVIEWS, true)
+        keepScreenOn.value = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false)
+        keepScreenOnDuration.value = prefs.getString(KEY_KEEP_SCREEN_ON_DURATION, null)
+            ?.let { saved -> runCatching { KeepScreenOnDuration.valueOf(saved) }.getOrNull() }
+            ?: KeepScreenOnDuration.FIVE_MINUTES
+        val hideAi = prefs.getBoolean(KEY_HIDE_AI_MUSIC, false)
+        if (hideAi != hideAiMusic.value) {
+            hideAiMusic.value = hideAi
+            com.music.bitchord.data.aimusic.HideAiMusic.apply(hideAi)
+        }
         homeRecentsViewType.value = readLibraryViewType(KEY_HOME_RECENTS_VIEW_TYPE)
         librarySort.value = prefs.getString(KEY_LIBRARY_SORT, null)
             ?.let { saved -> LibrarySort.entries.firstOrNull { it.name == saved } }
@@ -1041,9 +1531,71 @@ object AppSettings {
             ?.let { saved -> LibraryViewMode.entries.firstOrNull { it.name == saved } }
             ?: LibraryViewMode.GRID
         speedDialLayoutMode.value = prefs.getString(KEY_SPEED_DIAL_LAYOUT_MODE, null)
-            ?.let { saved -> if (saved == "COMPACT_CAROUSEL") SpeedDialLayoutMode.ONE_BY_FOUR_LIST else SpeedDialLayoutMode.entries.firstOrNull { it.name == saved } }
-            ?: SpeedDialLayoutMode.TWO_BY_THREE
+            ?.let { saved ->
+                when (saved) {
+                    "COMPACT_CAROUSEL" -> SpeedDialLayoutMode.ONE_BY_FOUR_LIST
+                    "THREE_BY_FOUR" -> SpeedDialLayoutMode.THREE_BY_THREE
+                    "TWO_BY_THREE" -> SpeedDialLayoutMode.TWO_BY_FOUR
+                    else -> SpeedDialLayoutMode.entries.firstOrNull { it.name == saved }
+                }
+            }
+            ?: SpeedDialLayoutMode.THREE_BY_THREE
+        speedDialSource.value = prefs.getString(KEY_SPEED_DIAL_SOURCE, null)
+            ?.let { saved -> SpeedDialSource.entries.firstOrNull { it.name == saved } }
+            ?: SpeedDialSource.SMART_BLEND
+        speedDialTileStyle.value = prefs.getString(KEY_SPEED_DIAL_TILE_STYLE, null)
+            ?.let { saved -> SpeedDialTileStyle.entries.firstOrNull { it.name == saved } }
+            ?: SpeedDialTileStyle.FROSTED_GLASS
+        speedDialShowLabels.value = prefs.getBoolean(KEY_SPEED_DIAL_SHOW_LABELS, true)
+        speedDialLabelOverrides.value = prefs.getStringSet(KEY_SPEED_DIAL_LABEL_OVERRIDES, emptySet())?.toSet().orEmpty()
+        speedDialShowPinBadge.value = prefs.getBoolean(KEY_SPEED_DIAL_SHOW_PIN_BADGE, true)
+        speedDialShowMixes.value = prefs.getBoolean(KEY_SPEED_DIAL_SHOW_MIXES, true)
+        speedDialShowArtists.value = prefs.getBoolean(KEY_SPEED_DIAL_SHOW_ARTISTS, false)
+        speedDialShowChordWave.value = prefs.getBoolean(KEY_SPEED_DIAL_SHOW_CHORD_WAVE, true)
+        hiddenSpeedDialIds.value = prefs.getStringSet(KEY_HIDDEN_SPEED_DIAL_IDS, emptySet())?.toSet().orEmpty()
         detailSongSorts.value = readDetailSongSorts()
+        amoledDarkMode.value = prefs.getBoolean("amoled_dark_mode", false)
+        appFontChoice.value = prefs.getString("app_font_choice", null)
+            ?.let { s -> AppFontChoice.entries.firstOrNull { it.name == s } } ?: AppFontChoice.APPLE_SF_PRO
+        videoQuality.value = prefs.getString("video_quality", null)
+            ?.let { s -> VideoQuality.entries.firstOrNull { it.name == s } } ?: VideoQuality.AUTO
+        val savedTitleOrder = prefs.getString(KEY_HOME_SHELF_ORDER, null)
+        homeShelfOrder.value = if (savedTitleOrder.isNullOrEmpty()) {
+            emptyList()
+        } else {
+            savedTitleOrder.split("\u001F").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        }
+        val savedHiddenTitles = prefs.getStringSet(KEY_HIDDEN_HOME_SHELVES, null)
+        val resolvedHidden = if (savedHiddenTitles != null) {
+            savedHiddenTitles.toSet()
+        } else {
+            // Preserve Speed Dial hide preference from earlier enum-based builds without
+            // pulling coarse HomeShelfKey enum names into title-based ordering.
+            // Quick picks stays turned off by default until the user enables it.
+            val legacyDisabled = prefs.getStringSet("disabled_home_shelves", null).orEmpty()
+            buildSet {
+                add(DEFAULT_QUICK_PICKS_SHELF_TITLE)
+                if (HomeShelfKey.SPEED_DIAL.name in legacyDisabled) {
+                    add(HomeShelfSlot.SPEED_DIAL)
+                }
+            }
+        }
+        hiddenHomeShelves.value = resolvedHidden
+        val savedPodcastOrder = prefs.getString(KEY_PODCAST_SHELF_ORDER, null)
+        podcastShelfOrder.value = if (savedPodcastOrder.isNullOrEmpty()) {
+            emptyList()
+        } else {
+            savedPodcastOrder.split("\u001F").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        }
+        hiddenPodcastShelves.value = prefs.getStringSet(KEY_HIDDEN_PODCAST_SHELVES, null)?.toSet().orEmpty()
+        homeMelodyVisible.value = prefs.getBoolean(KEY_HOME_MELODY_VISIBLE, true) &&
+            HomeShelfSlot.MELODY !in resolvedHidden
+        homeReplayVisible.value = prefs.getBoolean(KEY_HOME_REPLAY_VISIBLE, true) &&
+            HomeShelfSlot.REPLAY !in resolvedHidden
+        libraryReplayVisible.value = prefs.getBoolean(KEY_LIBRARY_REPLAY_VISIBLE, true)
+        replayDurationFormat.value = prefs.getString(KEY_REPLAY_DURATION_FORMAT, null)
+            ?.let { saved -> ReplayDurationFormat.entries.firstOrNull { it.name == saved } }
+            ?: ReplayDurationFormat.MINUTES
         localMusicFolderUri.value = prefs.getString(KEY_LOCAL_MUSIC_FOLDER_URI, "").orEmpty()
         webdavUrl.value = prefs.getString(KEY_WEBDAV_URL, "").orEmpty()
         webdavUsername.value = prefs.getString(KEY_WEBDAV_USERNAME, "").orEmpty()
@@ -1060,11 +1612,7 @@ object AppSettings {
             smbUsername.value,
             smbPassword.value,
         )
-        com.music.bitchord.data.webdav.WebDavAuth.update(
-            webdavUrl.value,
-            webdavUsername.value,
-            webdavPassword.value,
-        )
+        publishWebDavAuth()
         pinnedPlaylists.value = readPinnedPlaylists()
         pinnedSpeedDialItems.value = readPinnedSpeedDial()
         customPalettes.value = readCustomPalettes()
@@ -1091,6 +1639,69 @@ object AppSettings {
         discordButton2Text.value = prefs.getString(KEY_DISCORD_BUTTON_2_TEXT, "").orEmpty()
         discordButton2Visible.value = prefs.getBoolean(KEY_DISCORD_BUTTON_2_VISIBLE, true)
         discordInfoDismissed.value = prefs.getBoolean(KEY_DISCORD_INFO_DISMISSED, false)
+        diwaliPopupShown.value = prefs.getBoolean(KEY_DIWALI_POPUP_SHOWN_2026, false)
+        communityPopupDismissedTimeMs.value = prefs.getLong(KEY_COMMUNITY_POPUP_DISMISSED_TIME, 0L)
+
+        festivalActive.value = prefs.getBoolean(KEY_FESTIVAL_ACTIVE, false)
+        festivalId.value = prefs.getString(KEY_FESTIVAL_ID, "diwali_2026").orEmpty()
+        festivalThemeType.value = prefs.getString(KEY_FESTIVAL_THEME_TYPE, "diwali").orEmpty()
+        festivalLogoDecorationUrl.value = prefs.getString(KEY_FESTIVAL_LOGO_DECORATION_URL, null)
+        festivalQuote.value = prefs.getString(KEY_FESTIVAL_QUOTE, "").orEmpty()
+
+        com.music.bitchord.ui.utils.FestivalTheme.updateFromSettings(
+            active = festivalActive.value,
+            themeType = festivalThemeType.value,
+            logoDecorationUrl = festivalLogoDecorationUrl.value,
+        )
+    }
+
+    /**
+     * Updates persistent festival configuration on disk and synchronizes in-memory UI state.
+     */
+    fun setFestivalConfig(
+        active: Boolean,
+        id: String,
+        themeType: String,
+        logoDecorationUrl: String?,
+        quote: String,
+    ) {
+        festivalActive.value = active
+        festivalId.value = id
+        festivalThemeType.value = themeType
+        festivalLogoDecorationUrl.value = logoDecorationUrl
+        festivalQuote.value = quote
+        prefs.edit()
+            .putBoolean(KEY_FESTIVAL_ACTIVE, active)
+            .putString(KEY_FESTIVAL_ID, id)
+            .putString(KEY_FESTIVAL_THEME_TYPE, themeType)
+            .putString(KEY_FESTIVAL_LOGO_DECORATION_URL, logoDecorationUrl)
+            .putString(KEY_FESTIVAL_QUOTE, quote)
+            .apply()
+
+        com.music.bitchord.ui.utils.FestivalTheme.updateFromSettings(
+            active = active,
+            themeType = themeType,
+            logoDecorationUrl = logoDecorationUrl,
+        )
+    }
+
+    /**
+     * Marks the one-time Diwali celebration popup as shown and dismissed.
+     */
+    fun markDiwaliPopupShown() {
+        diwaliPopupShown.value = true
+        prefs.edit().putBoolean(KEY_DIWALI_POPUP_SHOWN_2026, true).apply()
+    }
+
+    /**
+     * Records dismissal of the community & developer popup with the current epoch millis.
+     */
+    fun recordCommunityPopupDismissed() {
+        val now = System.currentTimeMillis()
+        communityPopupDismissedTimeMs.value = now
+        if (this::prefs.isInitialized) {
+            prefs.edit().putLong(KEY_COMMUNITY_POPUP_DISMISSED_TIME, now).apply()
+        }
     }
 
     /**
@@ -1161,6 +1772,11 @@ object AppSettings {
         return runCatching { DownloadQuality.valueOf(stored) }.getOrDefault(DownloadQuality.LOSSLESS)
     }
 
+    private fun readDownloadFormat(): DownloadFormat {
+        val stored = prefs.getString(KEY_DOWNLOAD_FORMAT, null) ?: return DownloadFormat.AUTO
+        return runCatching { DownloadFormat.valueOf(stored) }.getOrDefault(DownloadFormat.AUTO)
+    }
+
     /**
      * Track the active network so [effectiveAudioQuality] can answer without
      * touching ConnectivityManager. Stream resolution happens off the main
@@ -1228,24 +1844,96 @@ object AppSettings {
         prefs.edit().putString(KEY_QUALITY_DOWNLOAD, value.name).apply()
     }
 
+    fun setDownloadFormat(value: DownloadFormat) {
+        downloadFormat.value = value
+        prefs.edit().putString(KEY_DOWNLOAD_FORMAT, value.name).apply()
+    }
+
     fun setWifiOnlyDownloads(value: Boolean) {
         wifiOnlyDownloads.value = value
         prefs.edit().putBoolean(KEY_WIFI_ONLY_DOWNLOADS, value).apply()
     }
 
+    fun setOfflineMode(value: Boolean) {
+        offlineMode.value = value
+        prefs.edit().putBoolean(KEY_OFFLINE_MODE, value).apply()
+    }
+
+    fun setSpokenPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 3.0f)
+        spokenPlaybackSpeed.value = clamped
+        if (this::prefs.isInitialized) {
+            prefs.edit().putFloat(KEY_SPOKEN_PLAYBACK_SPEED, clamped).apply()
+        }
+    }
+
+    fun setPodcastVideoEnabled(enabled: Boolean) {
+        podcastVideoEnabled.value = enabled
+        if (this::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_PODCAST_VIDEO_ENABLED, enabled).apply()
+        }
+    }
+
     fun setCrossfadeSeconds(value: Int) {
-        crossfadeSeconds.value = value
-        prefs.edit().putInt(KEY_CROSSFADE, value).apply()
+        val clamped = value.coerceIn(0, 12)
+        crossfadeSeconds.value = clamped
+        prefs.edit().putInt(KEY_CROSSFADE, clamped).apply()
+        if (clamped > 0 && smartFadeEnabled.value) {
+            setSmartFadeEnabled(false)
+        }
+    }
+
+    fun setCrossfadeCurve(curve: CrossfadeCurve) {
+        crossfadeCurve.value = curve
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_CROSSFADE_CURVE, curve.name).apply()
+        }
     }
 
     fun setSmartFadeEnabled(value: Boolean) {
         smartFadeEnabled.value = value
         prefs.edit().putBoolean(KEY_SMART_FADE, value).apply()
+        if (value && crossfadeSeconds.value > 0) {
+            crossfadeSeconds.value = 0
+            prefs.edit().putInt(KEY_CROSSFADE, 0).apply()
+        }
+        refreshActiveAutomix()
+    }
+
+    fun setActiveSmartFadeEnabled(value: Boolean) {
+        val override = queueAutomix
+        if (override == null) setSmartFadeEnabled(value) else useQueueAutomix(value to override.second)
+    }
+
+    fun setActiveAutomixTempoMatching(value: Boolean) {
+        val override = queueAutomix
+        if (override != null) {
+            useQueueAutomix(override.first to value)
+        } else {
+            automixTempoMatching.value = value
+            prefs.edit().putBoolean(KEY_AUTOMIX_TEMPO_MATCHING, value).apply()
+            refreshActiveAutomix()
+        }
+    }
+
+    fun useQueueAutomix(settings: Pair<Boolean, Boolean>?) {
+        queueAutomix = settings
+        refreshActiveAutomix()
+    }
+
+    private fun refreshActiveAutomix() {
+        activeSmartFadeEnabled.value = queueAutomix?.first ?: smartFadeEnabled.value
+        activeAutomixTempoMatching.value = queueAutomix?.second ?: automixTempoMatching.value
     }
 
     fun setAutomixPerformanceMode(value: AutomixPerformanceMode) {
         automixPerformanceMode.value = value
-        prefs.edit().putString(KEY_AUTOMIX_PERFORMANCE_MODE, value.name).apply()
+        prefs.edit().apply {
+            putString(KEY_AUTOMIX_PERFORMANCE_MODE, value.name)
+            if (linkAutomixAndCanvas.value) {
+                putString(KEY_PRE_LINK_AUTOMIX_MODE, value.name)
+            }
+        }.apply()
     }
 
     fun setSkipSilence(value: Boolean) {
@@ -1337,7 +2025,85 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_NERD_STATS, value).apply()
     }
 
+    fun setNavTabs(value: List<OrderedToggle<NavPage>>) {
+        val guarded = ensureOneTab(value)
+        navTabs.value = guarded
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_NAV_TABS, writeOrdered(guarded) { it.name }).apply()
+        }
+    }
 
+    fun visibleNavPages(config: List<OrderedToggle<NavPage>> = navTabs.value): List<NavPage> =
+        config.filter { it.enabled }.map { it.item } + NavPage.SEARCH
+
+    private fun ensureOneTab(list: List<OrderedToggle<NavPage>>): List<OrderedToggle<NavPage>> {
+        if (list.any { it.enabled }) return list
+        return list.mapIndexed { idx, entry -> if (idx == 0) entry.copy(enabled = true) else entry }
+    }
+
+    internal fun <T> readOrdered(
+        stored: String?,
+        all: List<T>,
+        defaultOn: Set<T>,
+        defaultOrder: List<T> = all,
+        parse: (String) -> T?,
+    ): List<OrderedToggle<T>> {
+        if (stored.isNullOrBlank()) return defaultOrder.map { OrderedToggle(it, it in defaultOn) }
+        val saved: List<OrderedToggle<T>> = stored.split(",").mapNotNull { entry ->
+            val item: T = parse(entry.substringBefore(':')) ?: return@mapNotNull null
+            OrderedToggle(item, entry.substringAfter(':', "1") != "0")
+        }.distinctBy { it.item }
+        val ordered = saved.filter { it.item in all }.toMutableList()
+        all.forEachIndexed { index, item ->
+            if (ordered.any { it.item == item }) return@forEachIndexed
+            val followers = all.subList(index + 1, all.size)
+            val at = ordered.indexOfFirst { it.item in followers }
+            ordered.add(if (at >= 0) at else ordered.size, OrderedToggle(item, item in defaultOn))
+        }
+        return ordered
+    }
+
+    internal fun <T> writeOrdered(value: List<OrderedToggle<T>>, name: (T) -> String): String =
+        value.joinToString(",") { "${name(it.item)}:${if (it.enabled) 1 else 0}" }
+
+
+
+    /** Blank restores automatic; see [contentCountry]. */
+    fun setContentCountry(value: String) {
+        contentCountry.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_CONTENT_COUNTRY, value).apply()
+        }
+    }
+
+    fun setShowSettingsLivePreviews(value: Boolean) {
+        showSettingsLivePreviews.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_SHOW_SETTINGS_LIVE_PREVIEWS, value).apply()
+        }
+    }
+
+    fun setKeepScreenOn(value: Boolean) {
+        keepScreenOn.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
+        }
+    }
+
+    fun setKeepScreenOnDuration(value: KeepScreenOnDuration) {
+        keepScreenOnDuration.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_KEEP_SCREEN_ON_DURATION, value.name).apply()
+        }
+    }
+
+    fun setHideAiMusic(value: Boolean) {
+        hideAiMusic.value = value
+        com.music.bitchord.data.aimusic.HideAiMusic.apply(value)
+        if (this::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_HIDE_AI_MUSIC, value).apply()
+        }
+    }
 
     fun setAppDesignStyle(value: AppDesignStyle) {
         appDesignStyle.value = value
@@ -1346,7 +2112,7 @@ object AppSettings {
         }
     }
 
-    fun setColorPalette(value: PivMusicPalette) {
+    fun setColorPalette(value: ChordPlayPalette) {
         colorPalette.value = value
         if (this::prefs.isInitialized) {
             prefs.edit().putString(KEY_COLOR_PALETTE, value.name).apply()
@@ -1354,13 +2120,15 @@ object AppSettings {
         selectCustomPalette(null)
     }
 
+    const val MAX_CUSTOM_PALETTES = 10
+
     fun saveCustomPalette(palette: CustomPalette): Boolean {
         val current = customPalettes.value.toMutableList()
         val existingIndex = current.indexOfFirst { it.id == palette.id }
         if (existingIndex >= 0) {
             current[existingIndex] = palette
         } else {
-            if (current.size >= 5) return false
+            if (current.size >= MAX_CUSTOM_PALETTES) return false
             current.add(palette)
         }
         customPalettes.value = current
@@ -1403,12 +2171,227 @@ object AppSettings {
         prefs.edit().putString(KEY_THEME, value.name).apply()
     }
 
+    fun setAmoledDarkMode(enabled: Boolean) {
+        amoledDarkMode.value = enabled
+        prefs.edit().putBoolean("amoled_dark_mode", enabled).apply()
+    }
+
+    fun setAppFontChoice(choice: AppFontChoice) {
+        appFontChoice.value = choice
+        prefs.edit().putString("app_font_choice", choice.name).apply()
+    }
+
+    fun setVideoQuality(quality: VideoQuality) {
+        videoQuality.value = quality
+        prefs.edit().putString("video_quality", quality.name).apply()
+    }
+
+    private fun readPerformanceState() {
+        val autoTier = if (::appContext.isInitialized) {
+            com.music.bitchord.ui.performance.DevicePerformanceClassifier.classify(appContext)
+        } else {
+            PerformanceTier.BALANCED
+        }
+        autoDeviceTier.value = autoTier
+
+        if (!prefs.contains(KEY_PERFORMANCE_PROFILE)) {
+            val legacyReduceBlur = prefs.getBoolean(KEY_REDUCE_BLUR, false)
+            val legacyReduceAnim = prefs.getBoolean(KEY_REDUCE_ANIMATION, false)
+            val legacyHighExplicit = prefs.contains(KEY_HIGH_PERFORMANCE_MODE) &&
+                prefs.getBoolean(KEY_HIGH_PERFORMANCE_MODE, false)
+
+            val migratedProfile = when {
+                legacyReduceBlur && legacyReduceAnim -> PerformanceProfile.SAVER
+                legacyHighExplicit && !legacyReduceBlur && !legacyReduceAnim -> PerformanceProfile.HIGH
+                else -> PerformanceProfile.AUTO
+            }
+            val basePolicy = resolveEffectivePerformancePolicy(migratedProfile, autoTier)
+            val blurOverride = if (legacyReduceBlur != basePolicy.reduceDynamicBlur) legacyReduceBlur else null
+            val animOverride = if (legacyReduceAnim != basePolicy.reduceAnimation) legacyReduceAnim else null
+
+            performanceProfile.value = migratedProfile
+            reduceBlurOverride = blurOverride
+            reduceAnimationOverride = animOverride
+            prefs.edit().apply {
+                putString(KEY_PERFORMANCE_PROFILE, migratedProfile.name)
+                if (blurOverride != null) putBoolean(KEY_REDUCE_BLUR_OVERRIDE, blurOverride) else remove(KEY_REDUCE_BLUR_OVERRIDE)
+                if (animOverride != null) putBoolean(KEY_REDUCE_ANIMATION_OVERRIDE, animOverride) else remove(KEY_REDUCE_ANIMATION_OVERRIDE)
+            }.apply()
+        } else {
+            performanceProfile.value = runCatching {
+                PerformanceProfile.valueOf(
+                    prefs.getString(KEY_PERFORMANCE_PROFILE, null) ?: PerformanceProfile.AUTO.name,
+                )
+            }.getOrDefault(PerformanceProfile.AUTO)
+            reduceBlurOverride = if (prefs.contains(KEY_REDUCE_BLUR_OVERRIDE)) {
+                prefs.getBoolean(KEY_REDUCE_BLUR_OVERRIDE, false)
+            } else {
+                null
+            }
+            reduceAnimationOverride = if (prefs.contains(KEY_REDUCE_ANIMATION_OVERRIDE)) {
+                prefs.getBoolean(KEY_REDUCE_ANIMATION_OVERRIDE, false)
+            } else {
+                null
+            }
+        }
+
+        linkAutomixAndCanvas.value = prefs.getBoolean(KEY_LINK_AUTOMIX_CANVAS, false)
+        applyPerformancePolicy(syncLinked = false)
+    }
+
+    private fun applyPerformancePolicy(syncLinked: Boolean) {
+        val policy = resolveEffectivePerformancePolicy(
+            selectedProfile = performanceProfile.value,
+            autoDeviceTier = autoDeviceTier.value,
+            reduceBlurOverride = reduceBlurOverride,
+            reduceAnimationOverride = reduceAnimationOverride,
+            linkAutomixAndCanvas = linkAutomixAndCanvas.value,
+        )
+        performancePolicy.value = policy
+        highPerformanceMode.value = policy.highPerformanceMode
+        reduceDynamicBlur.value = policy.reduceDynamicBlur
+        reduceAnimation.value = policy.reduceAnimation
+        disableInfiniteLoops.value = policy.disableInfiniteLoops
+        idleAnimationFrameMs.value = policy.idleAnimationFrameMs
+
+        if (this::prefs.isInitialized) {
+            prefs.edit()
+                .putBoolean(KEY_HIGH_PERFORMANCE_MODE, policy.highPerformanceMode)
+                .putBoolean(KEY_REDUCE_BLUR, policy.reduceDynamicBlur)
+                .putBoolean(KEY_REDUCE_ANIMATION, policy.reduceAnimation)
+                .apply()
+        }
+        if (syncLinked && policy.linkAutomixAndCanvas) {
+            syncLinkedAutomixAndCanvas(policy.resolvedTier)
+        }
+    }
+
+    private fun snapshotStandaloneAutomixAndCanvas() {
+        if (!this::prefs.isInitialized) return
+        prefs.edit()
+            .putString(KEY_PRE_LINK_AUTOMIX_MODE, automixPerformanceMode.value.name)
+            .putBoolean(KEY_PRE_LINK_ANIMATED_CANVAS, animatedCanvas.value)
+            .putBoolean(KEY_PRE_LINK_LIVE_BLUR, liveBlur.value)
+            .apply()
+    }
+
+    private fun restoreStandaloneAutomixAndCanvas() {
+        if (!this::prefs.isInitialized) return
+        val prevAutomix = prefs.getString(KEY_PRE_LINK_AUTOMIX_MODE, null)?.let {
+            runCatching { AutomixPerformanceMode.valueOf(it) }.getOrNull()
+        }
+        if (prevAutomix != null) {
+            automixPerformanceMode.value = prevAutomix
+            prefs.edit().putString(KEY_AUTOMIX_PERFORMANCE_MODE, prevAutomix.name).apply()
+        }
+        if (prefs.contains(KEY_PRE_LINK_ANIMATED_CANVAS)) {
+            val prevCanvas = prefs.getBoolean(KEY_PRE_LINK_ANIMATED_CANVAS, true)
+            animatedCanvas.value = prevCanvas
+            prefs.edit().putBoolean(KEY_ANIMATED_CANVAS, prevCanvas).apply()
+        }
+        if (prefs.contains(KEY_PRE_LINK_LIVE_BLUR)) {
+            val prevLiveBlur = prefs.getBoolean(KEY_PRE_LINK_LIVE_BLUR, false)
+            liveBlur.value = prevLiveBlur
+            prefs.edit().putBoolean(KEY_LIVE_BLUR, prevLiveBlur).apply()
+        }
+    }
+
+    private fun syncLinkedAutomixAndCanvas(tier: PerformanceTier) {
+        if (!this::prefs.isInitialized) return
+        when (tier) {
+            PerformanceTier.SAVER -> {
+                automixPerformanceMode.value = AutomixPerformanceMode.EFFICIENT
+                animatedCanvas.value = false
+                liveBlur.value = false
+                prefs.edit()
+                    .putString(KEY_AUTOMIX_PERFORMANCE_MODE, AutomixPerformanceMode.EFFICIENT.name)
+                    .putBoolean(KEY_ANIMATED_CANVAS, false)
+                    .putBoolean(KEY_LIVE_BLUR, false)
+                    .apply()
+            }
+            PerformanceTier.BALANCED -> {
+                val restoredCanvas = if (prefs.contains(KEY_PRE_LINK_ANIMATED_CANVAS)) {
+                    prefs.getBoolean(KEY_PRE_LINK_ANIMATED_CANVAS, true)
+                } else {
+                    animatedCanvas.value
+                }
+                val restoredLiveBlur = if (prefs.contains(KEY_PRE_LINK_LIVE_BLUR)) {
+                    prefs.getBoolean(KEY_PRE_LINK_LIVE_BLUR, false)
+                } else {
+                    liveBlur.value
+                }
+                automixPerformanceMode.value = AutomixPerformanceMode.BALANCED
+                animatedCanvas.value = restoredCanvas
+                liveBlur.value = restoredLiveBlur
+                prefs.edit()
+                    .putString(KEY_AUTOMIX_PERFORMANCE_MODE, AutomixPerformanceMode.BALANCED.name)
+                    .putBoolean(KEY_ANIMATED_CANVAS, restoredCanvas)
+                    .putBoolean(KEY_LIVE_BLUR, restoredLiveBlur)
+                    .apply()
+            }
+            PerformanceTier.HIGH -> {
+                val restoredCanvas = if (prefs.contains(KEY_PRE_LINK_ANIMATED_CANVAS)) {
+                    prefs.getBoolean(KEY_PRE_LINK_ANIMATED_CANVAS, true)
+                } else {
+                    animatedCanvas.value
+                }
+                val restoredLiveBlur = if (prefs.contains(KEY_PRE_LINK_LIVE_BLUR)) {
+                    prefs.getBoolean(KEY_PRE_LINK_LIVE_BLUR, false)
+                } else {
+                    liveBlur.value
+                }
+                automixPerformanceMode.value = AutomixPerformanceMode.PERFORMANCE
+                animatedCanvas.value = restoredCanvas
+                liveBlur.value = restoredLiveBlur
+                prefs.edit()
+                    .putString(KEY_AUTOMIX_PERFORMANCE_MODE, AutomixPerformanceMode.PERFORMANCE.name)
+                    .putBoolean(KEY_ANIMATED_CANVAS, restoredCanvas)
+                    .putBoolean(KEY_LIVE_BLUR, restoredLiveBlur)
+                    .apply()
+            }
+        }
+    }
+
+    fun setPerformanceProfile(profile: PerformanceProfile) {
+        performanceProfile.value = profile
+        reduceBlurOverride = null
+        reduceAnimationOverride = null
+        if (this::prefs.isInitialized) {
+            prefs.edit()
+                .putString(KEY_PERFORMANCE_PROFILE, profile.name)
+                .remove(KEY_REDUCE_BLUR_OVERRIDE)
+                .remove(KEY_REDUCE_ANIMATION_OVERRIDE)
+                .apply()
+        }
+        applyPerformancePolicy(syncLinked = true)
+    }
+
+    fun setLinkAutomixAndCanvas(enabled: Boolean) {
+        if (linkAutomixAndCanvas.value == enabled) return
+        linkAutomixAndCanvas.value = enabled
+        if (this::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_LINK_AUTOMIX_CANVAS, enabled).apply()
+        }
+        if (enabled) {
+            snapshotStandaloneAutomixAndCanvas()
+            applyPerformancePolicy(syncLinked = true)
+        } else {
+            restoreStandaloneAutomixAndCanvas()
+            applyPerformancePolicy(syncLinked = false)
+        }
+    }
+
     fun setReduceAnimation(value: Boolean) {
-        reduceAnimation.value = value
-        if (value) highPerformanceMode.value = false
-        val editor = prefs.edit().putBoolean(KEY_REDUCE_ANIMATION, value)
-        if (value) editor.putBoolean(KEY_HIGH_PERFORMANCE_MODE, false)
-        editor.apply()
+        val base = resolveEffectivePerformancePolicy(performanceProfile.value, autoDeviceTier.value)
+        reduceAnimationOverride = if (value == base.reduceAnimation) null else value
+        if (this::prefs.isInitialized) {
+            prefs.edit().apply {
+                val override = reduceAnimationOverride
+                if (override != null) putBoolean(KEY_REDUCE_ANIMATION_OVERRIDE, override)
+                else remove(KEY_REDUCE_ANIMATION_OVERRIDE)
+            }.apply()
+        }
+        applyPerformancePolicy(syncLinked = false)
     }
 
     fun setStopOnTaskRemoved(value: Boolean) {
@@ -1426,6 +2409,11 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_HIDE_SONG_STATUS, value).apply()
     }
 
+    fun setHideLyricsPreview(value: Boolean) {
+        hideLyricsPreview.value = value
+        prefs.edit().putBoolean(KEY_HIDE_LYRICS_PREVIEW, value).apply()
+    }
+
     fun setSwipeToPlayNext(value: Boolean) {
         swipeToPlayNext.value = value
         prefs.edit().putBoolean(KEY_SWIPE_TO_PLAY_NEXT, value).apply()
@@ -1441,36 +2429,90 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_PREFER_MUSIC_ONLY, value).apply()
     }
 
+    fun setHideHomeVideos(value: Boolean) {
+        hideHomeVideos.value = value
+        prefs.edit().putBoolean(KEY_HIDE_HOME_VIDEOS, value).apply()
+    }
+
+    fun setSquareVideoThumbnails(value: Boolean) {
+        squareVideoThumbnails.value = value
+        prefs.edit().putBoolean(KEY_SQUARE_VIDEO_THUMBNAILS, value).apply()
+    }
+
+    fun setVideoFullBleed(value: Boolean) {
+        videoFullBleed.value = value
+        prefs.edit().putBoolean(KEY_VIDEO_FULL_BLEED, value).apply()
+    }
+
+    fun setVideoFill(value: Boolean) {
+        videoFill.value = value
+        prefs.edit().putBoolean(KEY_VIDEO_FILL, value).apply()
+    }
+
     fun setSmartVersionAlignment(value: Boolean) {
         smartVersionAlignment.value = value
         prefs.edit().putBoolean(KEY_SMART_VERSION_ALIGNMENT, value).apply()
     }
 
     fun setReduceDynamicBlur(value: Boolean) {
-        reduceDynamicBlur.value = value
-        if (value) highPerformanceMode.value = false
-        val editor = prefs.edit().putBoolean(KEY_REDUCE_BLUR, value)
-        if (value) editor.putBoolean(KEY_HIGH_PERFORMANCE_MODE, false)
+        val base = resolveEffectivePerformancePolicy(performanceProfile.value, autoDeviceTier.value)
+        reduceBlurOverride = if (value == base.reduceDynamicBlur) null else value
+        if (this::prefs.isInitialized) {
+            prefs.edit().apply {
+                val override = reduceBlurOverride
+                if (override != null) putBoolean(KEY_REDUCE_BLUR_OVERRIDE, override)
+                else remove(KEY_REDUCE_BLUR_OVERRIDE)
+            }.apply()
+        }
+        applyPerformancePolicy(syncLinked = false)
+    }
+
+    fun setDockStyle(value: DockStyle) {
+        dockStyle.value = value
+        val editor = prefs.edit().putString(KEY_DOCK_STYLE, value.name)
+        if (value != DockStyle.LIQUID) {
+            editor.putString(KEY_PREVIOUS_DOCK_STYLE, value.name)
+            liquidGlass.value = false
+            editor.putBoolean(KEY_LIQUID_GLASS, false)
+        } else {
+            liquidGlass.value = true
+            editor.putBoolean(KEY_LIQUID_GLASS, true)
+        }
         editor.apply()
     }
 
     fun setLiquidGlass(value: Boolean) {
         liquidGlass.value = value
-        prefs.edit().putBoolean(KEY_LIQUID_GLASS, value).apply()
+        val editor = prefs.edit().putBoolean(KEY_LIQUID_GLASS, value)
+        if (value && dockStyle.value != DockStyle.LIQUID) {
+            editor.putString(KEY_PREVIOUS_DOCK_STYLE, dockStyle.value.name)
+            dockStyle.value = DockStyle.LIQUID
+            editor.putString(KEY_DOCK_STYLE, DockStyle.LIQUID.name)
+        } else if (!value && dockStyle.value == DockStyle.LIQUID) {
+            val restored = prefs.getString(KEY_PREVIOUS_DOCK_STYLE, null)
+                ?.let { runCatching { DockStyle.valueOf(it) }.getOrNull() }
+                ?.takeIf { it != DockStyle.LIQUID }
+                ?: DockStyle.ADAPTIVE
+            dockStyle.value = restored
+            editor.putString(KEY_DOCK_STYLE, restored.name)
+        }
+        editor.apply()
+    }
+
+    fun setAdaptiveDockBlurIntensity(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        adaptiveDockBlurIntensity.value = clamped
+        prefs.edit().putFloat(KEY_ADAPTIVE_DOCK_BLUR_INTENSITY, clamped).apply()
+    }
+
+    fun setLiquidGlassIntensity(value: Float) {
+        val clamped = value.coerceIn(0.1f, 1f)
+        liquidGlassIntensity.value = clamped
+        prefs.edit().putFloat(KEY_LIQUID_GLASS_INTENSITY, clamped).apply()
     }
 
     fun setHighPerformanceMode(value: Boolean) {
-        highPerformanceMode.value = value
-        if (value) {
-            reduceAnimation.value = false
-            reduceDynamicBlur.value = false
-        }
-        val editor = prefs.edit().putBoolean(KEY_HIGH_PERFORMANCE_MODE, value)
-        if (value) {
-            editor.putBoolean(KEY_REDUCE_ANIMATION, false)
-            editor.putBoolean(KEY_REDUCE_BLUR, false)
-        }
-        editor.apply()
+        setPerformanceProfile(if (value) PerformanceProfile.HIGH else PerformanceProfile.BALANCED)
     }
 
     fun setPerformanceRefreshRate(value: Int) {
@@ -1479,16 +2521,41 @@ object AppSettings {
         prefs.edit().putInt(KEY_PERFORMANCE_REFRESH_RATE, normalized).apply()
     }
 
+    fun setDisplayDensityScale(value: Float) {
+        val clamped = ((kotlin.math.round(value * 100f)) / 100f)
+            .coerceIn(MIN_DISPLAY_DENSITY_SCALE, MAX_DISPLAY_DENSITY_SCALE)
+        displayDensityScale.value = clamped
+        prefs.edit().putFloat(KEY_DISPLAY_DENSITY_SCALE, clamped).apply()
+    }
+
+    fun setPlayerAnimationSpeed(value: Float) {
+        val clamped = ((kotlin.math.round(value * 10f)) / 10f)
+            .coerceIn(MIN_PLAYER_ANIMATION_SPEED, MAX_PLAYER_ANIMATION_SPEED)
+        playerAnimationSpeed.value = clamped
+        if (this::prefs.isInitialized) {
+            prefs.edit().putFloat(KEY_PLAYER_ANIMATION_SPEED, clamped).apply()
+        }
+    }
+
+    fun setMiniplayerAnimationSpeed(value: Float) {
+        val clamped = ((kotlin.math.round(value * 10f)) / 10f)
+            .coerceIn(MIN_MINIPLAYER_ANIMATION_SPEED, MAX_MINIPLAYER_ANIMATION_SPEED)
+        miniplayerAnimationSpeed.value = clamped
+        if (this::prefs.isInitialized) {
+            prefs.edit().putFloat(KEY_MINIPLAYER_ANIMATION_SPEED, clamped).apply()
+        }
+    }
+
     fun setLyricsBlur(value: Boolean) {
         lyricsBlur.value = value
         prefs.edit().putBoolean(KEY_LYRICS_BLUR, value).apply()
     }
 
+    /** Per-song in-memory offset; intentionally not persisted so each track starts at 0 ms. */
     fun setLyricsOffsetMs(value: Int) {
         val normalized = value.coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
         if (lyricsOffsetMs.value == normalized) return
         lyricsOffsetMs.value = normalized
-        prefs.edit().putInt(KEY_LYRICS_OFFSET_MS, normalized).apply()
     }
 
     /** Blank restores "follow the app language"; see [translationLanguage]. */
@@ -1585,7 +2652,7 @@ object AppSettings {
     fun setPaxSenixApiKey(value: String) {
         val normalized = com.music.bitchord.data.lyrics.normalizePaxSenixApiKey(value)
         paxSenixApiKey.value = normalized
-        prefs.edit().putString(KEY_PAXSENIX_API_KEY, normalized).apply()
+        writeSecret(KEY_PAXSENIX_API_KEY, normalized)
         com.music.bitchord.data.lyrics.PaxSenix.setApiKey(normalized)
     }
 
@@ -1600,9 +2667,48 @@ object AppSettings {
         setPrioritizeSyllableSync(false)
     }
 
+    fun setCoverAnimation(value: CoverAnimationMode) {
+        coverAnimation.value = value
+        prefs.edit().putString(KEY_COVER_ANIMATION, value.name).apply()
+    }
+
+    fun setMiniPlayerTimelineStyle(value: MiniPlayerTimelineStyle) {
+        miniPlayerTimelineStyle.value = value
+        prefs.edit().putString(KEY_MINIPLAYER_TIMELINE_STYLE, value.name).apply()
+    }
+
+    fun setPlayerWaveStyle(value: PlayerWaveStyle) {
+        playerWaveStyle.value = value
+        prefs.edit().putString(KEY_PLAYER_WAVE_STYLE, value.name).apply()
+    }
+
+    fun setPlayerElasticConfig(value: PlayerElasticConfig) {
+        playerElasticConfig.value = value
+        prefs.edit()
+            .putBoolean(KEY_PLAYER_ELASTIC_ENABLED, value.enabled)
+            .putBoolean(KEY_PLAYER_ELASTIC_PODCAST_ENABLED, value.podcastEnabled)
+            .putBoolean(KEY_PLAYER_ELASTIC_PLAY_PILL, value.playPillInteraction)
+            .putBoolean(KEY_PLAYER_ELASTIC_SHUFFLE, value.shuffle)
+            .putBoolean(KEY_PLAYER_ELASTIC_PREVIOUS, value.previous)
+            .putBoolean(KEY_PLAYER_ELASTIC_PLAY_PAUSE, value.playPause)
+            .putBoolean(KEY_PLAYER_ELASTIC_NEXT, value.next)
+            .putBoolean(KEY_PLAYER_ELASTIC_REPEAT, value.repeat)
+            .putBoolean(KEY_PLAYER_ELASTIC_LYRICS, value.lyrics)
+            .putBoolean(KEY_PLAYER_ELASTIC_QUALITY_PILL, value.qualityPill)
+            .putBoolean(KEY_PLAYER_ELASTIC_QUEUE, value.queue)
+            .apply()
+    }
+
+    fun updatePlayerElasticConfig(transform: (PlayerElasticConfig) -> PlayerElasticConfig) {
+        setPlayerElasticConfig(transform(playerElasticConfig.value))
+    }
+
     fun setAnimatedCanvas(value: Boolean) {
         animatedCanvas.value = value
-        prefs.edit().putBoolean(KEY_ANIMATED_CANVAS, value).apply()
+        prefs.edit().apply {
+            putBoolean(KEY_ANIMATED_CANVAS, value)
+            if (linkAutomixAndCanvas.value) putBoolean(KEY_PRE_LINK_ANIMATED_CANVAS, value)
+        }.apply()
     }
 
     fun setCanvasOverCellular(value: Boolean) {
@@ -1615,9 +2721,27 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_SPOTIFY_CANVAS_AUTO_HIDE, value).apply()
     }
 
+    fun setCanvasProviderOrder(value: List<CanvasProvider>) {
+        val normalized = CanvasProvider.normalize(value)
+        val spotifyFirst = normalized.firstOrNull() == CanvasProvider.SPOTIFY
+        canvasProviderOrder.value = normalized
+        prioritizeSpotifyCanvas.value = spotifyFirst
+        prefs.edit()
+            .putString(KEY_CANVAS_PROVIDER_ORDER, CanvasProvider.serialize(normalized))
+            .putBoolean(KEY_PRIORITIZE_SPOTIFY_CANVAS, spotifyFirst)
+            .apply()
+    }
+
+    fun resetCanvasProviderOrder() = setCanvasProviderOrder(CanvasProvider.defaultOrder)
+
     fun setPrioritizeSpotifyCanvas(value: Boolean) {
-        prioritizeSpotifyCanvas.value = value
-        prefs.edit().putBoolean(KEY_PRIORITIZE_SPOTIFY_CANVAS, value).apply()
+        val rest = canvasProviderOrder.value.filterNot { it == CanvasProvider.SPOTIFY }
+        val updated = if (value) {
+            listOf(CanvasProvider.SPOTIFY) + rest
+        } else {
+            rest + CanvasProvider.SPOTIFY
+        }
+        setCanvasProviderOrder(updated)
     }
 
     fun setFullBleedArtwork(value: Boolean) {
@@ -1625,12 +2749,32 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_FULL_BLEED_ARTWORK, value).apply()
     }
 
+    fun setTapArtworkToToggleFullScreen(value: Boolean) {
+        tapArtworkToToggleFullScreen.value = value
+        prefs.edit().putBoolean(KEY_TAP_TOGGLE_FULL_BLEED_ARTWORK, value).apply()
+    }
+
     fun setLegacyMeshGradient(value: Boolean) {
         legacyMeshGradient.value = value
         prefs.edit().putBoolean(KEY_LEGACY_MESH_GRADIENT, value).apply()
     }
 
+    fun setLiveBlur(value: Boolean) {
+        liveBlur.value = value
+        prefs.edit().apply {
+            putBoolean(KEY_LIVE_BLUR, value)
+            if (linkAutomixAndCanvas.value) putBoolean(KEY_PRE_LINK_LIVE_BLUR, value)
+        }.apply()
+    }
 
+
+
+    fun setPlayerInterfaceStyle(value: PlayerInterfaceStyle) {
+        playerInterfaceStyle.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_PLAYER_INTERFACE_STYLE, value.name).apply()
+        }
+    }
 
     fun setPlayerLayoutMode(value: PlayerLayoutMode) {
         playerLayoutMode.value = value
@@ -1655,15 +2799,29 @@ object AppSettings {
 
     fun setSongSwipeLeftAction(value: SongSwipeAction) {
         songSwipeLeftAction.value = value
+        songSwipeLeftCustomized.value = true
         if (this::prefs.isInitialized) {
             prefs.edit().putString(KEY_SONG_SWIPE_LEFT_ACTION, value.name).apply()
         }
+    }
+
+    fun resetSongSwipeLeftAction() {
+        songSwipeLeftAction.value = SongSwipeAction.ADD_TO_QUEUE
+        songSwipeLeftCustomized.value = false
+        if (this::prefs.isInitialized) prefs.edit().remove(KEY_SONG_SWIPE_LEFT_ACTION).apply()
     }
 
     fun setEnableBreathingAura(value: Boolean) {
         enableBreathingAura.value = value
         if (this::prefs.isInitialized) {
             prefs.edit().putBoolean(KEY_ENABLE_BREATHING_AURA, value).apply()
+        }
+    }
+
+    fun setLandscapeFontScale(value: LandscapeFontScale) {
+        landscapeFontScale.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_LANDSCAPE_FONT_SCALE, value.name).apply()
         }
     }
 
@@ -1704,17 +2862,19 @@ object AppSettings {
 
     fun setLastfmSessionKey(value: String) {
         lastfmSessionKey.value = value
-        prefs.edit().putString(KEY_LASTFM_SESSION_KEY, value).apply()
+        writeSecret(KEY_LASTFM_SESSION_KEY, value)
     }
 
     fun setLastfmApiKey(value: String) {
-        lastfmApiKey.value = value
-        prefs.edit().putString(KEY_LASTFM_API_KEY, value).apply()
+        val trimmed = value.trim()
+        lastfmApiKey.value = trimmed.ifBlank { BuildConfig.LASTFM_API_KEY.trim() }
+        writeSecret(KEY_LASTFM_API_KEY, trimmed)
     }
 
     fun setLastfmSecret(value: String) {
-        lastfmSecret.value = value
-        prefs.edit().putString(KEY_LASTFM_SECRET, value).apply()
+        val trimmed = value.trim()
+        lastfmSecret.value = trimmed.ifBlank { BuildConfig.LASTFM_SECRET.trim() }
+        writeSecret(KEY_LASTFM_SECRET, trimmed)
     }
 
     fun setLastfmEndpoint(value: String) {
@@ -1724,8 +2884,9 @@ object AppSettings {
 
     fun setSpotifySpdcToken(value: String) {
         spotifySpdcToken.value = value
-        prefs.edit().putString(KEY_SPOTIFY_SPDC_TOKEN, value).apply()
+        writeSecret(KEY_SPOTIFY_SPDC_TOKEN, value)
         SpotifyToken.invalidate()
+        CanvasRepository.clearCache()
     }
 
     fun setLastfmScrobbleEnabled(value: Boolean) {
@@ -1763,9 +2924,50 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_LOUDNESS_NORMALIZATION, value).apply()
     }
 
+    fun setExtraLowVolume(value: Boolean) {
+        extraLowVolume.value = value
+        LocalPlaybackVolume.extraLowEnabled = value
+        prefs.edit().putBoolean(KEY_EXTRA_LOW_VOLUME, value).apply()
+    }
+
+    fun setSmoothPause(value: Boolean) {
+        smoothPause.value = value
+        prefs.edit().putBoolean(KEY_SMOOTH_PAUSE, value).apply()
+    }
+
     fun setExportDownloads(value: Boolean) {
         exportDownloads.value = value
         prefs.edit().putBoolean(KEY_EXPORT_DOWNLOADS, value).apply()
+    }
+
+    fun setSaveToCustomDownloadLocation(value: Boolean) {
+        saveToCustomDownloadLocation.value = value
+        prefs.edit().putBoolean(KEY_SAVE_TO_CUSTOM_DOWNLOAD_LOCATION, value).apply()
+    }
+
+    fun setCustomDownloadLocationUri(value: String?) {
+        customDownloadLocationUri.value = value
+        if (value != null) {
+            prefs.edit().putString(KEY_CUSTOM_DOWNLOAD_LOCATION_URI, value).apply()
+        } else {
+            prefs.edit().remove(KEY_CUSTOM_DOWNLOAD_LOCATION_URI).apply()
+        }
+    }
+
+    fun setDownloadLyricsOffline(value: Boolean) {
+        downloadLyricsOffline.value = value
+        prefs.edit().putBoolean(KEY_DOWNLOAD_LYRICS_OFFLINE, value).apply()
+    }
+
+    fun setNeverAskDownloadLyricsOffline(value: Boolean) {
+        neverAskDownloadLyricsOffline.value = value
+        prefs.edit().putBoolean(KEY_NEVER_ASK_DOWNLOAD_LYRICS_OFFLINE, value).apply()
+    }
+
+    fun customDownloadLocationDisplay(): String {
+        val uri = customDownloadLocationUri.value
+        if (uri.isNullOrBlank()) return "Download/Music/ChordPlay"
+        return LocalMediaRepository.selectedFolderLabel(uri) ?: "Download/Music/ChordPlay"
     }
 
     fun setLastfmPrimaryArtistOnly(value: Boolean) {
@@ -1795,7 +2997,7 @@ object AppSettings {
 
     fun setListenBrainzToken(value: String) {
         listenBrainzToken.value = value
-        prefs.edit().putString(KEY_LISTENBRAINZ_TOKEN, value).apply()
+        writeSecret(KEY_LISTENBRAINZ_TOKEN, value)
     }
 
     fun setListenBrainzPrimaryArtistOnly(value: Boolean) {
@@ -1900,6 +3102,127 @@ object AppSettings {
         prefs.edit().putString(KEY_DOWNLOADED_MUSIC_SORT, value.name).apply()
     }
 
+    fun setHomeShelfOrder(ids: List<String>) {
+        val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        homeShelfOrder.value = clean
+        prefs.edit().putString(KEY_HOME_SHELF_ORDER, clean.joinToString("\u001F")).apply()
+    }
+
+    fun setHomeShelfHidden(id: String, hidden: Boolean) {
+        val current = hiddenHomeShelves.value.toMutableSet()
+        if (hidden) current.add(id) else current.remove(id)
+        hiddenHomeShelves.value = current
+        val editor = prefs.edit().putStringSet(KEY_HIDDEN_HOME_SHELVES, current)
+        when (id) {
+            HomeShelfSlot.MELODY -> {
+                homeMelodyVisible.value = !hidden
+                editor.putBoolean(KEY_HOME_MELODY_VISIBLE, !hidden)
+            }
+            HomeShelfSlot.REPLAY -> {
+                homeReplayVisible.value = !hidden
+                editor.putBoolean(KEY_HOME_REPLAY_VISIBLE, !hidden)
+            }
+        }
+        editor.apply()
+    }
+
+    fun setHomeMelodyVisible(visible: Boolean) {
+        homeMelodyVisible.value = visible
+        val currentHidden = hiddenHomeShelves.value.toMutableSet()
+        if (visible) currentHidden.remove(HomeShelfSlot.MELODY) else currentHidden.add(HomeShelfSlot.MELODY)
+        hiddenHomeShelves.value = currentHidden
+        prefs.edit()
+            .putBoolean(KEY_HOME_MELODY_VISIBLE, visible)
+            .putStringSet(KEY_HIDDEN_HOME_SHELVES, currentHidden)
+            .apply()
+    }
+
+    fun setHomeReplayVisible(visible: Boolean) {
+        homeReplayVisible.value = visible
+        val currentHidden = hiddenHomeShelves.value.toMutableSet()
+        if (visible) currentHidden.remove(HomeShelfSlot.REPLAY) else currentHidden.add(HomeShelfSlot.REPLAY)
+        hiddenHomeShelves.value = currentHidden
+        prefs.edit()
+            .putBoolean(KEY_HOME_REPLAY_VISIBLE, visible)
+            .putStringSet(KEY_HIDDEN_HOME_SHELVES, currentHidden)
+            .apply()
+    }
+
+    fun setLibraryReplayVisible(visible: Boolean) {
+        libraryReplayVisible.value = visible
+        prefs.edit().putBoolean(KEY_LIBRARY_REPLAY_VISIBLE, visible).apply()
+    }
+
+    fun setReplayDurationFormat(format: ReplayDurationFormat) {
+        replayDurationFormat.value = format
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_REPLAY_DURATION_FORMAT, format.name).apply()
+        }
+    }
+
+    fun showAllHomeShelves() {
+        hiddenHomeShelves.value = emptySet()
+        homeMelodyVisible.value = true
+        homeReplayVisible.value = true
+        prefs.edit()
+            .putStringSet(KEY_HIDDEN_HOME_SHELVES, emptySet())
+            .putBoolean(KEY_HOME_MELODY_VISIBLE, true)
+            .putBoolean(KEY_HOME_REPLAY_VISIBLE, true)
+            .apply()
+    }
+
+    fun resetHomeShelves() {
+        homeShelfOrder.value = emptyList()
+        hiddenHomeShelves.value = setOf(DEFAULT_QUICK_PICKS_SHELF_TITLE)
+        homeMelodyVisible.value = true
+        homeReplayVisible.value = true
+        libraryReplayVisible.value = true
+        prefs.edit()
+            .remove(KEY_HOME_SHELF_ORDER)
+            .remove(KEY_HIDDEN_HOME_SHELVES)
+            .remove("home_shelf_order")
+            .remove("disabled_home_shelves")
+            .putBoolean(KEY_HOME_MELODY_VISIBLE, true)
+            .putBoolean(KEY_HOME_REPLAY_VISIBLE, true)
+            .putBoolean(KEY_LIBRARY_REPLAY_VISIBLE, true)
+            .apply()
+    }
+
+    fun setPodcastShelfOrder(ids: List<String>) {
+        val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        podcastShelfOrder.value = clean
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_PODCAST_SHELF_ORDER, clean.joinToString("\u001F")).apply()
+        }
+    }
+
+    fun setPodcastShelfHidden(id: String, hidden: Boolean) {
+        val current = hiddenPodcastShelves.value.toMutableSet()
+        if (hidden) current.add(id) else current.remove(id)
+        hiddenPodcastShelves.value = current
+        if (this::prefs.isInitialized) {
+            prefs.edit().putStringSet(KEY_HIDDEN_PODCAST_SHELVES, current).apply()
+        }
+    }
+
+    fun showAllPodcastShelves() {
+        hiddenPodcastShelves.value = emptySet()
+        if (this::prefs.isInitialized) {
+            prefs.edit().putStringSet(KEY_HIDDEN_PODCAST_SHELVES, emptySet()).apply()
+        }
+    }
+
+    fun resetPodcastShelves() {
+        podcastShelfOrder.value = emptyList()
+        hiddenPodcastShelves.value = emptySet()
+        if (this::prefs.isInitialized) {
+            prefs.edit()
+                .remove(KEY_PODCAST_SHELF_ORDER)
+                .remove(KEY_HIDDEN_PODCAST_SHELVES)
+                .apply()
+        }
+    }
+
     fun setLibrarySort(value: LibrarySort) {
         librarySort.value = value
         prefs.edit().putString(KEY_LIBRARY_SORT, value.name).apply()
@@ -1912,7 +3235,142 @@ object AppSettings {
 
     fun setSpeedDialLayoutMode(value: SpeedDialLayoutMode) {
         speedDialLayoutMode.value = value
-        prefs.edit().putString(KEY_SPEED_DIAL_LAYOUT_MODE, value.name).apply()
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_SPEED_DIAL_LAYOUT_MODE, value.name).apply()
+        }
+    }
+
+    fun setSpeedDialSource(value: SpeedDialSource) {
+        speedDialSource.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_SPEED_DIAL_SOURCE, value.name).apply()
+        }
+    }
+
+    fun setSpeedDialTileStyle(value: SpeedDialTileStyle) {
+        speedDialTileStyle.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_SPEED_DIAL_TILE_STYLE, value.name).apply()
+        }
+    }
+
+    fun setSpeedDialShowLabels(value: Boolean) {
+        speedDialShowLabels.value = value
+        speedDialLabelOverrides.value = emptySet()
+        if (this::prefs.isInitialized) {
+            prefs.edit()
+                .putBoolean(KEY_SPEED_DIAL_SHOW_LABELS, value)
+                .putStringSet(KEY_SPEED_DIAL_LABEL_OVERRIDES, emptySet())
+                .apply()
+        }
+    }
+
+    fun toggleSpeedDialTileLabel(item: ShelfItem) {
+        val id = item.speedDialStableId()
+        if (id.isBlank()) return
+        val current = speedDialLabelOverrides.value
+        val updated = if (id in current) current - id else current + id
+        speedDialLabelOverrides.value = updated
+        if (this::prefs.isInitialized) {
+            prefs.edit().putStringSet(KEY_SPEED_DIAL_LABEL_OVERRIDES, updated).apply()
+        }
+    }
+
+    fun isSpeedDialLabelShown(item: ShelfItem): Boolean =
+        speedDialShowLabels.value != (item.speedDialStableId() in speedDialLabelOverrides.value)
+
+    fun setSpeedDialShowPinBadge(value: Boolean) {
+        speedDialShowPinBadge.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_SPEED_DIAL_SHOW_PIN_BADGE, value).apply()
+        }
+    }
+
+    fun setSpeedDialShowMixes(value: Boolean) {
+        speedDialShowMixes.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_SPEED_DIAL_SHOW_MIXES, value).apply()
+        }
+    }
+
+    fun setSpeedDialShowArtists(value: Boolean) {
+        speedDialShowArtists.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_SPEED_DIAL_SHOW_ARTISTS, value).apply()
+        }
+    }
+
+    fun setSpeedDialShowChordWave(value: Boolean) {
+        speedDialShowChordWave.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_SPEED_DIAL_SHOW_CHORD_WAVE, value).apply()
+        }
+    }
+
+    fun reorderPinnedSpeedDial(reordered: List<ShelfItem>) {
+        val current = pinnedSpeedDialItems.value
+        val dedupedReordered = reordered.distinctBy { it.speedDialStableId() }
+        val reorderedIds = dedupedReordered.mapTo(HashSet()) { it.speedDialStableId() }
+        val remainder = current.filterNot { it.speedDialStableId() in reorderedIds }
+        val updated = (dedupedReordered + remainder).distinctBy { it.speedDialStableId() }
+        if (updated == current) return
+        pinnedSpeedDialItems.value = updated
+        if (this::prefs.isInitialized) {
+            savePinnedSpeedDial(updated)
+        }
+    }
+
+    fun hideFromSpeedDial(item: ShelfItem) {
+        val id = item.speedDialStableId()
+        if (id.isBlank()) return
+        val currentPins = pinnedSpeedDialItems.value
+        val updatedPins = currentPins.filterNot { it.speedDialStableId() == id }
+        if (updatedPins != currentPins) {
+            pinnedSpeedDialItems.value = updatedPins
+            if (this::prefs.isInitialized) {
+                savePinnedSpeedDial(updatedPins)
+            }
+        }
+        val updatedHidden = hiddenSpeedDialIds.value + id
+        hiddenSpeedDialIds.value = updatedHidden
+        if (this::prefs.isInitialized) {
+            prefs.edit().putStringSet(KEY_HIDDEN_SPEED_DIAL_IDS, updatedHidden).apply()
+        }
+    }
+
+    fun resetHiddenSpeedDial() {
+        hiddenSpeedDialIds.value = emptySet()
+        if (this::prefs.isInitialized) {
+            prefs.edit().putStringSet(KEY_HIDDEN_SPEED_DIAL_IDS, emptySet()).apply()
+        }
+    }
+
+    fun refreshPinnedSpeedDialArt(freshItems: List<ShelfItem>) {
+        if (freshItems.isEmpty() || pinnedSpeedDialItems.value.isEmpty()) return
+        val freshArtById = HashMap<String, String>()
+        for (item in freshItems) {
+            val url = item.thumbnailUrl?.takeIf { it.isNotBlank() } ?: continue
+            val id = item.speedDialStableId()
+            if (id.isNotBlank()) freshArtById.putIfAbsent(id, url)
+        }
+        if (freshArtById.isEmpty()) return
+        val current = pinnedSpeedDialItems.value
+        var changed = false
+        val updated = current.map { pin ->
+            val freshUrl = freshArtById[pin.speedDialStableId()]
+            if (freshUrl != null && freshUrl != pin.thumbnailUrl) {
+                changed = true
+                pin.copy(thumbnailUrl = freshUrl)
+            } else {
+                pin
+            }
+        }
+        if (changed) {
+            pinnedSpeedDialItems.value = updated
+            if (this::prefs.isInitialized) {
+                savePinnedSpeedDial(updated)
+            }
+        }
     }
 
     fun setDetailSongSort(browseId: String, value: SongSort) {
@@ -2028,10 +3486,12 @@ object AppSettings {
 
     private fun publishWebDavAuth() {
         if (!this::prefs.isInitialized || !this::authStore.isInitialized) return
-        com.music.bitchord.data.webdav.WebDavAuth.update(
+        com.music.bitchord.data.webdav.WebDavAuth.updateForUrl(
             webdavUrl.value,
-            webdavUsername.value,
-            webdavPassword.value,
+            com.music.bitchord.data.webdav.WebDavConfig.basicAuthHeader(
+                webdavUsername.value,
+                webdavPassword.value,
+            ),
         )
     }
 
@@ -2106,6 +3566,16 @@ object AppSettings {
             current + item
         }
         pinnedSpeedDialItems.value = updated
+        if (matchIndex < 0) {
+            val id = item.speedDialStableId()
+            if (id.isNotBlank() && id in hiddenSpeedDialIds.value) {
+                val unhidden = hiddenSpeedDialIds.value - id
+                hiddenSpeedDialIds.value = unhidden
+                if (this::prefs.isInitialized) {
+                    prefs.edit().putStringSet(KEY_HIDDEN_SPEED_DIAL_IDS, unhidden).apply()
+                }
+            }
+        }
         if (this::prefs.isInitialized) {
             savePinnedSpeedDial(updated)
         }
@@ -2113,19 +3583,27 @@ object AppSettings {
     }
 
     private fun savePinnedSpeedDial(items: List<ShelfItem>) {
-        val array = JSONArray()
-        items.forEach { item ->
-            val obj = JSONObject().apply {
-                put("title", item.title)
-                put("subtitle", item.subtitle)
-                put("thumbnailUrl", item.thumbnailUrl ?: "")
-                put("videoId", item.videoId ?: "")
-                put("browseId", item.browseId ?: "")
-            }
-            array.put(obj)
-        }
-        prefs.edit().putString(KEY_PINNED_SPEED_DIAL, array.toString()).apply()
+        prefs.edit().putString(KEY_PINNED_SPEED_DIAL, encodePinnedSpeedDial(items)).apply()
     }
+
+    internal fun encodePinnedSpeedDial(items: List<ShelfItem>): String =
+        buildJsonArray {
+            items.forEach { item ->
+                add(
+                    buildJsonObject {
+                        put("title", item.title)
+                        put("subtitle", item.subtitle)
+                        put("thumbnailUrl", item.thumbnailUrl ?: "")
+                        put("videoId", item.videoId ?: "")
+                        put("browseId", item.browseId ?: "")
+                        put("isVideo", item.isVideo || item.isLive)
+                        put("isLive", item.isLive)
+                        put("liveViewersText", item.liveViewersText ?: "")
+                        put("liveCategory", item.liveCategory?.name ?: "")
+                    },
+                )
+            }
+        }.toString()
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -2144,20 +3622,30 @@ object AppSettings {
 
     private fun readPinnedSpeedDial(): List<ShelfItem> {
         val raw = prefs.getString(KEY_PINNED_SPEED_DIAL, null) ?: return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            (0 until array.length()).map { idx ->
-                val obj = array.getJSONObject(idx)
+        return decodePinnedSpeedDial(raw)
+    }
+
+    internal fun decodePinnedSpeedDial(raw: String): List<ShelfItem> =
+        runCatching {
+            json.parseToJsonElement(raw).jsonArray.map { elem ->
+                val obj = elem.jsonObject
+                val live = obj["isLive"]?.jsonPrimitive?.booleanOrNull ?: false
+                val video = (obj["isVideo"]?.jsonPrimitive?.booleanOrNull ?: false) || live
                 ShelfItem(
-                    title = obj.optString("title"),
-                    subtitle = obj.optString("subtitle"),
-                    thumbnailUrl = obj.optString("thumbnailUrl").takeIf { it.isNotBlank() },
-                    videoId = obj.optString("videoId").takeIf { it.isNotBlank() },
-                    browseId = obj.optString("browseId").takeIf { it.isNotBlank() },
+                    title = obj["title"]?.jsonPrimitive?.contentOrNull ?: "",
+                    subtitle = obj["subtitle"]?.jsonPrimitive?.contentOrNull ?: "",
+                    thumbnailUrl = obj["thumbnailUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                    videoId = obj["videoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                    browseId = obj["browseId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                    isVideo = video,
+                    isLive = live,
+                    liveViewersText = obj["liveViewersText"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                    liveCategory = obj["liveCategory"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { rawCat ->
+                        runCatching { LiveStationCategory.valueOf(rawCat) }.getOrNull()
+                    },
                 )
             }
         }.getOrDefault(emptyList())
-    }
 
     private fun readDetailSongSorts(): Map<String, SongSort> =
         prefs.getString(KEY_DETAIL_SONG_SORTS, null)
@@ -2290,17 +3778,30 @@ object AppSettings {
     private const val KEY_QUALITY_CELLULAR = "audio_quality_cellular"
     private const val KEY_UPGRADE_LENGTH_SLACK_SECONDS = "upgrade_length_slack_seconds"
     private const val KEY_QUALITY_DOWNLOAD = "audio_quality_download"
+    private const val KEY_DOWNLOAD_FORMAT = "download_format"
     private const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
+    private const val KEY_OFFLINE_MODE = "offline_mode"
+    private const val KEY_SPOKEN_PLAYBACK_SPEED = "spoken_playback_speed"
+    private const val KEY_PODCAST_VIDEO_ENABLED = "podcast_video_enabled"
     private const val KEY_EXPORT_DOWNLOADS = "export_downloads"
+    private const val KEY_SAVE_TO_CUSTOM_DOWNLOAD_LOCATION = "save_to_custom_download_location"
+    private const val KEY_CUSTOM_DOWNLOAD_LOCATION_URI = "custom_download_location_uri"
+    private const val KEY_DOWNLOAD_LYRICS_OFFLINE = "download_lyrics_offline"
+    private const val KEY_NEVER_ASK_DOWNLOAD_LYRICS_OFFLINE = "never_ask_download_lyrics_offline"
+    private const val DEFAULT_QUICK_PICKS_SHELF_TITLE = "Quick picks"
     private const val KEY_LOSSLESS = "lossless_audio"
     private const val KEY_CROSSFADE = "crossfade_seconds"
+    private const val KEY_CROSSFADE_CURVE = "crossfade_curve"
     private const val KEY_SMART_FADE = "smart_fade_enabled"
+    private const val KEY_AUTOMIX_TEMPO_MATCHING = "automix_tempo_matching"
     private const val KEY_AUTOMIX_PERFORMANCE_MODE = "automix_performance_mode"
     private const val KEY_SKIP_SILENCE = "skip_silence"
     private const val KEY_OUTPUT_PCM_MODE = "output_pcm_mode"
     private const val KEY_PREFER_USB_DAC = "prefer_usb_dac"
     private const val KEY_LOUDNESS_NORMALIZATION = "loudness_normalization"
     private const val KEY_LOUDNESS_OFF_ON_SPEAKER = "loudness_off_on_speaker"
+    private const val KEY_EXTRA_LOW_VOLUME = "extra_low_volume"
+    private const val KEY_SMOOTH_PAUSE = "smooth_pause"
     private const val KEY_DOLBY_ATMOS = "dolby_atmos"
     private const val KEY_SPATIAL_AUDIO = "spatial_audio"
     private const val KEY_EQ_ENABLED = "equalizer_enabled"
@@ -2312,6 +3813,10 @@ object AppSettings {
     private const val KEY_EQ_BANDS = "equalizer_bands"
     private const val KEY_SPEED = "playback_speed"
     private const val KEY_APP_DESIGN_STYLE = "app_design_style"
+    private const val KEY_SHOW_SETTINGS_LIVE_PREVIEWS = "show_settings_live_previews"
+    private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+    private const val KEY_KEEP_SCREEN_ON_DURATION = "keep_screen_on_duration"
+    private const val KEY_HIDE_AI_MUSIC = "hide_ai_music"
     private const val KEY_COLOR_PALETTE = "color_palette"
     private const val KEY_CUSTOM_PALETTES = "custom_palettes"
     private const val KEY_ACTIVE_CUSTOM_PALETTE_ID = "active_custom_palette_id"
@@ -2323,30 +3828,88 @@ object AppSettings {
     private const val KEY_CACHE_LIMIT = "audio_cache_limit_bytes"
     private const val KEY_REDUCE_ANIMATION = "reduce_animation"
     private const val KEY_HIGH_PERFORMANCE_MODE = "high_performance_mode"
+    private const val KEY_PERFORMANCE_PROFILE = "performance_profile"
+    private const val KEY_REDUCE_BLUR_OVERRIDE = "reduce_dynamic_blur_override"
+    private const val KEY_REDUCE_ANIMATION_OVERRIDE = "reduce_animation_override"
+    private const val KEY_LINK_AUTOMIX_CANVAS = "link_automix_and_canvas"
+    private const val KEY_PRE_LINK_AUTOMIX_MODE = "pre_link_automix_mode"
+    private const val KEY_PRE_LINK_ANIMATED_CANVAS = "pre_link_animated_canvas"
+    private const val KEY_PRE_LINK_LIVE_BLUR = "pre_link_live_blur"
     private const val KEY_PERFORMANCE_REFRESH_RATE = "performance_refresh_rate"
+    private const val KEY_DISPLAY_DENSITY_SCALE = "display_density_scale"
+    const val DEFAULT_DISPLAY_DENSITY_SCALE = 1.0f
+    const val MIN_DISPLAY_DENSITY_SCALE = 0.50f
+    const val MAX_DISPLAY_DENSITY_SCALE = 1.25f
+    private const val KEY_PLAYER_ANIMATION_SPEED = "player_animation_speed"
+    private const val KEY_MINIPLAYER_ANIMATION_SPEED = "miniplayer_animation_speed"
+    private const val KEY_NAV_TABS = "nav_tabs"
+    const val DEFAULT_PLAYER_ANIMATION_SPEED = 0.8f
+    const val MIN_PLAYER_ANIMATION_SPEED = 0.5f
+    const val MAX_PLAYER_ANIMATION_SPEED = 2.0f
+    const val DEFAULT_MINIPLAYER_ANIMATION_SPEED = 0.7f
+    const val MIN_MINIPLAYER_ANIMATION_SPEED = 0.5f
+    const val MAX_MINIPLAYER_ANIMATION_SPEED = 2.0f
     private const val KEY_STOP_ON_TASK_REMOVED = "stop_on_task_removed"
     private const val KEY_HIDE_VOLUME_BAR = "hide_volume_bar"
     private const val KEY_HIDE_SONG_STATUS = "hide_song_status"
+    private const val KEY_HIDE_LYRICS_PREVIEW = "hide_lyrics_preview"
     private const val KEY_SWIPE_TO_PLAY_NEXT = "swipe_to_play_next"
     private const val KEY_DONT_REPEAT_SUGGESTIONS = "dont_repeat_suggestions"
     private const val KEY_PREFER_MUSIC_ONLY = "prefer_music_only"
+    private const val KEY_HIDE_HOME_VIDEOS = "hide_home_videos"
+    private const val KEY_SQUARE_VIDEO_THUMBNAILS = "square_video_thumbnails"
+    private const val KEY_VIDEO_FULL_BLEED = "video_full_bleed"
+    private const val KEY_VIDEO_FILL = "video_fill"
     private const val KEY_SMART_VERSION_ALIGNMENT = "smart_version_alignment"
     private const val KEY_REDUCE_BLUR = "reduce_dynamic_blur"
     private const val KEY_LIQUID_GLASS = "liquid_glass"
+    private const val KEY_DOCK_STYLE = "dock_style"
+    private const val KEY_PREVIOUS_DOCK_STYLE = "previous_non_liquid_dock_style"
+    private const val KEY_ADAPTIVE_DOCK_BLUR_INTENSITY = "adaptive_dock_blur_intensity"
+    const val DEFAULT_ADAPTIVE_DOCK_BLUR_INTENSITY = 0.60f
+    private const val KEY_LIQUID_GLASS_INTENSITY = "liquid_glass_intensity"
     private const val KEY_LYRICS_BLUR = "lyrics_blur"
     private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
     private const val KEY_TRANSLATION_LANGUAGE = "translation_language"
+    private const val KEY_CONTENT_COUNTRY = "content_country"
+    private const val KEY_COVER_ANIMATION = "cover_animation"
+    private const val KEY_MINIPLAYER_TIMELINE_STYLE = "miniplayer_timeline_style"
+    private const val KEY_PLAYER_WAVE_STYLE = "player_wave_style"
+    private const val KEY_PLAYER_ELASTIC_ENABLED = "player_elastic_enabled"
+    private const val KEY_PLAYER_ELASTIC_PODCAST_ENABLED = "player_elastic_podcast_enabled"
+    private const val KEY_PLAYER_ELASTIC_PLAY_PILL = "player_elastic_play_pill"
+    private const val KEY_PLAYER_ELASTIC_SHUFFLE = "player_elastic_shuffle"
+    private const val KEY_PLAYER_ELASTIC_PREVIOUS = "player_elastic_previous"
+    private const val KEY_PLAYER_ELASTIC_PLAY_PAUSE = "player_elastic_play_pause"
+    private const val KEY_PLAYER_ELASTIC_NEXT = "player_elastic_next"
+    private const val KEY_PLAYER_ELASTIC_REPEAT = "player_elastic_repeat"
+    private const val KEY_PLAYER_ELASTIC_LYRICS = "player_elastic_lyrics"
+    private const val KEY_PLAYER_ELASTIC_QUALITY_PILL = "player_elastic_quality_pill"
+    private const val KEY_PLAYER_ELASTIC_QUEUE = "player_elastic_queue"
     private const val KEY_ANIMATED_CANVAS = "animated_canvas"
     private const val KEY_CANVAS_OVER_CELLULAR = "canvas_over_cellular"
     private const val KEY_SPOTIFY_CANVAS_AUTO_HIDE = "spotify_canvas_auto_hide"
+    private const val KEY_CANVAS_PROVIDER_ORDER = "canvas_provider_order"
     private const val KEY_PRIORITIZE_SPOTIFY_CANVAS = "prioritize_spotify_canvas"
     private const val KEY_FULL_BLEED_ARTWORK = "full_bleed_artwork"
+    private const val KEY_TAP_TOGGLE_FULL_BLEED_ARTWORK = "tap_artwork_toggle_full_bleed"
     private const val KEY_LEGACY_MESH_GRADIENT = "legacy_mesh_gradient"
+    private const val KEY_LIVE_BLUR = "live_blur"
     private const val KEY_PLAYER_LAYOUT_MODE = "player_layout_mode"
+    private const val KEY_PLAYER_INTERFACE_STYLE = "player_interface_style"
     private const val KEY_FULLSCREEN_ARTWORK_LYRICS_STYLE = "fullscreen_artwork_lyrics_style"
+    private const val KEY_LYRICS_FONT_CHOICE = "lyrics_font_choice"
+    private const val KEY_LYRICS_SIZE_SCALE = "lyrics_size_scale"
+    private const val KEY_LYRICS_CUSTOM_FONT_SCALE = "lyrics_custom_font_scale"
+    private const val KEY_LYRICS_HIGHLIGHT_POSITION = "lyrics_highlight_position"
+    private const val KEY_LYRICS_WEIGHT_CHOICE = "lyrics_weight_choice"
+    private const val KEY_LYRICS_CENTER_ALIGNED = "lyrics_center_aligned"
+    private const val KEY_LYRICS_CUSTOM_FONT_NAME = "lyrics_custom_font_name"
+    private const val KEY_LYRICS_CUSTOM_FONT_PATH = "lyrics_custom_font_path"
     private const val KEY_SONG_SWIPE_RIGHT_ACTION = "song_swipe_right_action"
     private const val KEY_SONG_SWIPE_LEFT_ACTION = "song_swipe_left_action"
     private const val KEY_ENABLE_BREATHING_AURA = "enable_breathing_aura"
+    private const val KEY_LANDSCAPE_FONT_SCALE = "landscape_font_scale"
     private const val KEY_LAST_PLAYER_SCREEN = "last_player_screen"
     private const val KEY_SYNCED_LYRICS = "synced_lyrics"
     private const val KEY_LYRICS_SOURCES = "lyrics_sources"
@@ -2362,6 +3925,23 @@ object AppSettings {
     private const val KEY_LIBRARY_SORT = "library_sort"
     private const val KEY_LIBRARY_VIEW_MODE = "library_view_mode"
     private const val KEY_SPEED_DIAL_LAYOUT_MODE = "speed_dial_layout_mode"
+    private const val KEY_SPEED_DIAL_SOURCE = "speed_dial_source"
+    private const val KEY_SPEED_DIAL_TILE_STYLE = "speed_dial_tile_style"
+    private const val KEY_SPEED_DIAL_SHOW_LABELS = "speed_dial_show_labels"
+    private const val KEY_SPEED_DIAL_LABEL_OVERRIDES = "speed_dial_label_overrides"
+    private const val KEY_SPEED_DIAL_SHOW_PIN_BADGE = "speed_dial_show_pin_badge"
+    private const val KEY_SPEED_DIAL_SHOW_MIXES = "speed_dial_show_mixes"
+    private const val KEY_SPEED_DIAL_SHOW_ARTISTS = "speed_dial_show_artists"
+    private const val KEY_SPEED_DIAL_SHOW_CHORD_WAVE = "speed_dial_show_chord_wave"
+    private const val KEY_HIDDEN_SPEED_DIAL_IDS = "hidden_speed_dial_ids"
+    private const val KEY_HOME_SHELF_ORDER = "home_shelf_title_order"
+    private const val KEY_HIDDEN_HOME_SHELVES = "hidden_home_shelf_titles"
+    private const val KEY_PODCAST_SHELF_ORDER = "podcast_shelf_title_order"
+    private const val KEY_HIDDEN_PODCAST_SHELVES = "hidden_podcast_shelves"
+    private const val KEY_HOME_MELODY_VISIBLE = "home_melody_visible"
+    private const val KEY_HOME_REPLAY_VISIBLE = "home_replay_visible"
+    private const val KEY_LIBRARY_REPLAY_VISIBLE = "library_replay_visible"
+    private const val KEY_REPLAY_DURATION_FORMAT = "replay_duration_format"
     private const val KEY_DETAIL_SONG_SORTS = "detail_song_sorts"
     private const val KEY_LOCAL_MUSIC_VIEW_TYPE = "local_music_view_type"
     private const val KEY_DOWNLOADED_MUSIC_VIEW_TYPE = "downloaded_music_view_type"
@@ -2410,6 +3990,13 @@ object AppSettings {
     private const val KEY_DISCORD_BUTTON_2_VISIBLE = "discord_button_2_visible"
     private const val KEY_DISCORD_INFO_DISMISSED = "discord_info_dismissed"
     private const val KEY_LAST_VERSION_CODE = "last_version_code"
+    private const val KEY_DIWALI_POPUP_SHOWN_2026 = "diwali_popup_shown_2026"
+    private const val KEY_COMMUNITY_POPUP_DISMISSED_TIME = "community_popup_dismissed_time_ms"
+    private const val KEY_FESTIVAL_ACTIVE = "festival_active"
+    private const val KEY_FESTIVAL_ID = "festival_id"
+    private const val KEY_FESTIVAL_THEME_TYPE = "festival_theme_type"
+    private const val KEY_FESTIVAL_LOGO_DECORATION_URL = "festival_logo_decoration_url"
+    private const val KEY_FESTIVAL_QUOTE = "festival_quote"
 }
 
 
