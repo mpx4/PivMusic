@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/mpx4/PivMusic>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -396,14 +396,14 @@ private fun YearChrome(
                 modifier = Modifier.weight(1f),
             )
             Icon(
-                painter = painterResource(R.drawable.ic_logo),
+                painter = painterResource(R.drawable.pivmusic_logo),
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.9f),
                 modifier = Modifier.size(22.dp),
             )
             Spacer(Modifier.width(7.dp))
             Text(
-                text = "ChordPlay",
+                text = "PivMusic",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.W700,
                 color = Color.White.copy(alpha = 0.9f),

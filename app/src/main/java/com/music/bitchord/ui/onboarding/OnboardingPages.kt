@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/mpx4/PivMusic>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -108,7 +108,7 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.ChordPlayPalette
 import com.music.bitchord.data.stats.ChordPlayIdentityStore
 import com.music.bitchord.ui.components.GitHubIconBadge
-import com.music.bitchord.ui.components.RedditIconBadge
+import com.music.bitchord.ui.components.WhatsAppIconBadge
 import com.music.bitchord.ui.components.isGlassSupported
 import com.music.bitchord.ui.player.MeshGradientBackground
 import com.music.bitchord.ui.player.MeshPalette
@@ -228,7 +228,7 @@ internal fun WelcomeStep(
                 onClick = {
                     runCatching {
                         context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/code4nigel/ChordPlay")),
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpx4/PivMusic")),
                         )
                     }
                 },
@@ -236,15 +236,15 @@ internal fun WelcomeStep(
             )
             CommunityShowcaseCard(
                 iconRes = R.drawable.ic_reddit,
-                title = "Reddit",
+                title = "WhatsApp",
                 tagline = stringResource(R.string.onboarding_reddit_tag),
-                accentPrimary = Color(0xFFFF4500),
-                accentSecondary = Color(0xFFFF7847),
+                accentPrimary = Color(0xFF25D366),
+                accentSecondary = Color(0xFF128C7E),
                 isReddit = true,
                 onClick = {
                     runCatching {
                         context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.reddit.com/r/ChordPlay/")),
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/sugerindo")),
                         )
                     }
                 },
@@ -331,7 +331,7 @@ private fun CommunityShowcaseCard(
                     verticalAlignment = Alignment.Top,
                 ) {
                     if (isReddit) {
-                        RedditIconBadge(size = 44.dp)
+                        WhatsAppIconBadge(size = 44.dp)
                     } else {
                         GitHubIconBadge(size = 44.dp)
                     }
@@ -941,7 +941,7 @@ private fun NowPlayingStylePreview(
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = song?.artist ?: "ChordPlay WavePlay",
+                        text = song?.artist ?: "PivMusic WavePlay",
                         color = Onb.Title.copy(alpha = 0.74f),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,

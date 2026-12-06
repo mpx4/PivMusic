@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/mpx4/PivMusic>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -52,7 +52,7 @@ internal const val MIN_CHECK_SPIN_MS = 1200L
 /**
  * ChordPlay's animated wave mark used when checking for updates:
  * emits layered aurora sine-wave filaments and concentric sonic rings around
- * [R.drawable.ic_logo], settling smoothly back to rest once done and staying
+ * [R.drawable.pivmusic_logo], settling smoothly back to rest once done and staying
  * static under [AppSettings.reduceAnimation].
  */
 @Composable
@@ -188,7 +188,7 @@ fun ChordPlayWaveUpdateMark(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = painterResource(R.drawable.ic_logo),
+                painter = painterResource(R.drawable.pivmusic_logo),
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(size * 0.42f),

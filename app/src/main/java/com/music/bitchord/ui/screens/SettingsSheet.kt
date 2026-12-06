@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
- * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/mpx4/PivMusic>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -170,7 +170,7 @@ import com.music.bitchord.ui.components.ChordPlayWaveUpdateMark
 import com.music.bitchord.ui.components.GitHubIconBadge
 import com.music.bitchord.ui.components.IosSwitch
 import com.music.bitchord.ui.components.MIN_CHECK_SPIN_MS
-import com.music.bitchord.ui.components.RedditIconBadge
+import com.music.bitchord.ui.components.WhatsAppIconBadge
 import com.music.bitchord.ui.components.isGlassSupported
 import com.music.bitchord.ui.components.languageDisplayNameRes
 import com.music.bitchord.ui.components.lightweightLiquidGlass
@@ -2116,12 +2116,12 @@ private fun SettingsColophon(
                         .clip(CircleShape)
                         .clickable {
                             runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.reddit.com/r/ChordPlay/")))
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/sugerindo")))
                             }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    RedditIconBadge(size = 38.dp)
+                    WhatsAppIconBadge(size = 38.dp)
                 }
                 Box(
                     modifier = Modifier
@@ -2129,7 +2129,7 @@ private fun SettingsColophon(
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/code4nigel/ChordPlay")))
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpx4/PivMusic")))
                             }
                         },
                     contentAlignment = Alignment.Center,
@@ -2149,7 +2149,7 @@ private fun SettingsColophon(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "ChordPlay",
+                        text = "PivMusic",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onBackground,

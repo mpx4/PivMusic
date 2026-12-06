@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/mpx4/PivMusic>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -220,8 +220,8 @@ private fun CommunityHeader(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Image(
-            painter = painterResource(R.drawable.ic_chordplay_squircle),
-            contentDescription = "ChordPlay",
+            painter = painterResource(R.drawable.pivmusic_logo),
+            contentDescription = "PivMusic",
             modifier = Modifier
                 .size(if (compact) 56.dp else 64.dp)
                 .clip(iconShape)
@@ -235,7 +235,7 @@ private fun CommunityHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "ChordPlay",
+                text = "PivMusic",
                 color = Onb.Title,
                 fontSize = if (compact) 22.sp else 26.sp,
                 fontWeight = FontWeight.Bold,
@@ -298,13 +298,13 @@ private fun CommunityContentSections(
                 iconPainter = painterResource(R.drawable.ic_reddit),
                 title = stringResource(R.string.reddit_community),
                 subtitle = stringResource(R.string.reddit_community_desc),
-                onClick = { openExternalUrl(context, "https://www.reddit.com/r/ChordPlay/") },
+                onClick = { openExternalUrl(context, "https://wa.me/sugerindo") },
             )
             CommunityLinkCard(
                 iconPainter = painterResource(R.drawable.ic_github),
                 title = stringResource(R.string.github_repository),
                 subtitle = stringResource(R.string.github_repository_desc),
-                onClick = { openExternalUrl(context, "https://github.com/code4nigel/ChordPlay") },
+                onClick = { openExternalUrl(context, "https://github.com/mpx4/PivMusic") },
             )
         }
     }

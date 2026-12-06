@@ -642,14 +642,14 @@
     <string name="settings_live_previews">Settings Live Previews</string>
     <string name="settings_live_previews_desc">Show interactive live previews across appearance, cover, miniplayer, player style, preferences, playback, and lyrics settings</string>
     <string name="keep_screen_on">Keep screen on</string>
-    <string name="keep_screen_on_subtitle">Prevent the display from turning off while using ChordPlay</string>
+    <string name="keep_screen_on_subtitle">Prevent the display from turning off while using PivMusic</string>
     <string name="keep_screen_on_1_min">1 min</string>
     <string name="keep_screen_on_5_min">5 min</string>
     <string name="keep_screen_on_15_min">15 min</string>
     <string name="keep_screen_on_indefinitely">Indefinitely</string>
     <string name="hide_ai_music">Hide AI music</string>
     <string name="hide_ai_music_subtitle" formatted="false">Removes songs by known AI artists from search, Home, mixes and radio. This filter is not 100% effective.</string>
-    <string name="hide_ai_music_sources">Lists: Soul Over AI (CC BY 4.0), Spotify AI Blocker, aimusic-blocklist. ChordPlay updates these lists once a day.</string>
+    <string name="hide_ai_music_sources">Lists: Soul Over AI (CC BY 4.0), Spotify AI Blocker, aimusic-blocklist. PivMusic updates these lists once a day.</string>
     <string name="prioritize_syllable_lyrics">Prioritize syllable lyrics</string>
     <string name="prioritize_syllable_lyrics_subtitle">Keep searching past a line-synced match for word-by-word lyrics</string>
     <string name="quality_hourly">%1$s · %2$s</string>
@@ -868,10 +868,10 @@
     <string name="queue_playlist_verifying">Checking the saved songs and their order…</string>
     <string name="queue_playlist_account_changed">The YouTube Music profile changed. Switch back to the original profile to continue.</string>
     <string name="queue_playlist_creation_unconfirmed">YouTube Music didn’t confirm creation. Check its library before trying to save the queue again.</string>
-    <string name="queue_playlist_saved">Saved to YouTube Music. ChordPlay will use the saved Automix settings when you play this playlist on this device.</string>
+    <string name="queue_playlist_saved">Saved to YouTube Music. PivMusic will use the saved Automix settings when you play this playlist on this device.</string>
     <string name="queue_playlist_mismatch">YouTube Music created the playlist, but its songs or order differ from the queue.</string>
-    <string name="queue_playlist_verify_failed">YouTube Music created the playlist. ChordPlay couldn’t verify the songs yet.</string>
-    <string name="queue_playlist_mix_failed">The playlist is in YouTube Music. ChordPlay couldn’t store the mix on this device.</string>
+    <string name="queue_playlist_verify_failed">YouTube Music created the playlist. PivMusic couldn’t verify the songs yet.</string>
+    <string name="queue_playlist_mix_failed">The playlist is in YouTube Music. PivMusic couldn’t store the mix on this device.</string>
     <string name="queue_playlist_retry_verify">Verify again</string>
     <string name="pin">Pin</string>
     <string name="unpin">Unpin</string>
@@ -1223,10 +1223,10 @@
     <string name="download_lyrics_offline">Download lyrics offline</string>
     <string name="download_lyrics_offline_subtitle">Save word-by-word and line-by-line synced lyrics offline with music</string>
     <string name="offline_lyrics_disclaimer_title">Offline Synced Lyrics</string>
-    <string name="offline_lyrics_disclaimer_message">When enabled, synced lyrics (both word-by-word and line-by-line) will be saved offline together with your music at Download/Music/ChordPlay/lyrics so you can enjoy synced lyrics even while offline.\n\nBy enabling this option, you agree to these terms. If any lyrics provider is unhappy, please mail me at impemailsyuses@gmail.com.</string>
+    <string name="offline_lyrics_disclaimer_message">When enabled, synced lyrics (both word-by-word and line-by-line) will be saved offline together with your music at Download/Music/PivMusic/lyrics so you can enjoy synced lyrics even while offline.\n\nBy enabling this option, you agree to these terms. If any lyrics provider is unhappy, please mail me at impemailsyuses@gmail.com.</string>
     <string name="agree_and_enable">Agree &amp; Enable</string>
     <string name="offline_lyrics_prompt_title">Download lyrics offline?</string>
-    <string name="offline_lyrics_prompt_message">Save word-by-word and line-by-line synced lyrics offline alongside your downloaded music at Download/Music/ChordPlay/lyrics so you can view synced lyrics without internet.\n\nBy choosing Okay, you enable this setting and agree to these terms. If any lyrics provider is unhappy, please mail me at impemailsyuses@gmail.com.</string>
+    <string name="offline_lyrics_prompt_message">Save word-by-word and line-by-line synced lyrics offline alongside your downloaded music at Download/Music/PivMusic/lyrics so you can view synced lyrics without internet.\n\nBy choosing Okay, you enable this setting and agree to these terms. If any lyrics provider is unhappy, please mail me at impemailsyuses@gmail.com.</string>
     <string name="okay">Okay</string>
     <string name="not_now">Not now</string>
     <string name="never">Never</string>
@@ -1321,18 +1321,18 @@
     <string name="shelf_other_desc">Genre spotlights, moods &amp; other discoveries</string>
 
     
-    <string name="design_style_chordplay">ChordPlay Modern</string>
-    <string name="design_style_chordplay_desc">Atmospheric glowing glass, vibrant palettes, tactile controls, and dynamic discovery</string>
+    <string name="design_style_pivmusic">PivMusic Modern</string>
+    <string name="design_style_pivmusic_desc">Atmospheric glowing glass, vibrant palettes, tactile controls, and dynamic discovery</string>
     <string name="design_style_classic">Classic</string>
     <string name="design_style_classic_desc">Original Apple Music-inspired monochrome dark UI, standard player, and default shelves</string>
 
     
     <string name="player_experience">Player Experience</string>
     <string name="player_interface">Player Interface</string>
-    <string name="player_interface_desc">Choose between WavePlay or original ChordPlay layout</string>
+    <string name="player_interface_desc">Choose between WavePlay or original PivMusic layout</string>
     <string name="player_interface_waveplay">WavePlay</string>
     <string name="player_interface_waveplay_desc">Synesthesia ribbons, dynamic waveform seekbar, and 5-button glowing orb deck</string>
-    <string name="player_interface_og">ChordPlay OG</string>
+    <string name="player_interface_og">PivMusic OG</string>
     <string name="player_interface_og_desc">Original classic transport deck, seekbar, and volume slider</string>
 
     <string name="player_layout">Player Layout</string>
@@ -1425,8 +1425,8 @@
 
     <string name="advanced_and_performance">Advanced &amp; Performance</string>
     <string name="support_community">Support &amp; Community</string>
-    <string name="reddit_community">Reddit Community</string>
-    <string name="reddit_community_subtitle">r/ChordPlay • Join our discussion and requests</string>
+    <string name="reddit_community">WhatsApp</string>
+    <string name="reddit_community_subtitle">WhatsApp • Send suggestions and requests</string>
 
     
     <string name="song_info">Song Info</string>
@@ -1447,7 +1447,7 @@
     
     <string name="radio">Radio</string>
     <string name="explore_hint">Moods and genres</string>
-    <string name="radio_featured">ChordPlay Radio</string>
+    <string name="radio_featured">PivMusic Radio</string>
     <string name="radio_featured_subtitle">Endless music picked for you</string>
     <string name="radio_recent_seeds">Recently played</string>
     <string name="radio_start_station">Start a station</string>
@@ -1455,9 +1455,9 @@
     <string name="radio_stations">Stations for You</string>
 
     <string name="melody">Melody</string>
-    <string name="melody_full_name">ChordPlay Melody</string>
+    <string name="melody_full_name">PivMusic Melody</string>
     <string name="melody_subtitle">Endless personal mix</string>
-    <string name="melody_started">ChordPlay Melody started</string>
+    <string name="melody_started">PivMusic Melody started</string>
     <string name="melody_temp_playlist">Melody · temporary</string>
     <string name="melody_growing">Growing as you listen</string>
     <string name="melody_save">Save mix</string>
@@ -1494,13 +1494,13 @@
 
     
     <string name="shelves_visibility_header">Featured Cards &amp; Visibility</string>
-    <string name="show_melody_on_home">Show ChordPlay Melody on Home</string>
+    <string name="show_melody_on_home">Show PivMusic Melody on Home</string>
     <string name="show_melody_on_home_subtitle">Show the Melody personal mix card in your Home feed</string>
     <string name="show_replay_on_home">Show Replay on Home</string>
     <string name="show_replay_on_home_subtitle">Show your Replay highlights card in your Home feed</string>
     <string name="show_replay_in_library">Show Replay in Library</string>
     <string name="show_replay_in_library_subtitle">Display your Replay stat cards at the top of Library</string>
-    <string name="shelf_melody_label">ChordPlay Melody</string>
+    <string name="shelf_melody_label">PivMusic Melody</string>
     <string name="shelf_melody_desc">Endless personal mix entry card</string>
     <string name="shelf_replay_label">Replay</string>
     <string name="shelf_replay_desc">Listening stats &amp; highlight story card</string>
@@ -1514,14 +1514,14 @@
     <string name="shelves_empty_feed_hint">Open Home once so live feed sections load here alongside your pinned cards.</string>
 
     
-    <string name="chordplay_pass_unnamed">ChordPlay Listener</string>
-    <string name="chordplay_pass_stub">CHORDPLAY PASS</string>
-    <string name="chordplay_pass_pass_no">PASS NO.</string>
-    <string name="chordplay_pass_tier">ACCESS</string>
-    <string name="chordplay_pass_tier_listener">LISTENER</string>
-    <string name="chordplay_pass_since">SINCE</string>
-    <string name="chordplay_pass_device">ON THIS DEVICE · PRIVATE</string>
-    <string name="onboarding_name_title">Welcome to ChordPlay</string>
+    <string name="pivmusic_pass_unnamed">PivMusic Listener</string>
+    <string name="pivmusic_pass_stub">PIVMUSIC PASS</string>
+    <string name="pivmusic_pass_pass_no">PASS NO.</string>
+    <string name="pivmusic_pass_tier">ACCESS</string>
+    <string name="pivmusic_pass_tier_listener">LISTENER</string>
+    <string name="pivmusic_pass_since">SINCE</string>
+    <string name="pivmusic_pass_device">ON THIS DEVICE · PRIVATE</string>
+    <string name="onboarding_name_title">Welcome to PivMusic</string>
     <string name="onboarding_name_subtitle">Set your listener name for this device — private, local, and requires no account.</string>
     <string name="onboarding_welcome_subtitle">Pure music, open-source &amp; ad-free — join the community or make it yours.</string>
     <string name="onboarding_name_placeholder">Your name (optional, local only)</string>
@@ -1553,7 +1553,7 @@
     <string name="onboarding_get_started">Get Started</string>
     <string name="onboarding_skip">Skip setup</string>
     <string name="replay_welcome_setup">Replay Welcome Setup</string>
-    <string name="replay_welcome_setup_subtitle">Re-open the interactive ChordPlay Pass &amp; quick configuration flow</string>
+    <string name="replay_welcome_setup_subtitle">Re-open the interactive PivMusic Pass &amp; quick configuration flow</string>
     <string name="onboarding_connect">Connect</string>
     <string name="onboarding_youtube_music">YouTube Music</string>
     <string name="onboarding_wifi">Wi-Fi</string>
@@ -1569,16 +1569,16 @@
     <string name="install_update">Install update</string>
     <string name="download_update">Download v%1$s</string>
     <string name="downloading_update_progress">Downloading %1$d%%</string>
-    <string name="community_hub">ChordPlay Message</string>
+    <string name="community_hub">PivMusic Message</string>
     <string name="community_hub_subtitle">Message from the developer &amp; community links</string>
     <string name="extra_section">Extra</string>
-    <string name="chordplay_repo_tile_title">ChordPlay</string>
-    <string name="chordplay_repo_tile_subtitle">GitHub Repo</string>
+    <string name="pivmusic_repo_tile_title">PivMusic</string>
+    <string name="pivmusic_repo_tile_subtitle">GitHub Repo</string>
     <string name="dev_profile_tile_title">Dev Profile</string>
     <string name="developer_role_subtitle">@code4nigel • Lead Developer &amp; Maintainer</string>
-    <string name="reddit_community_desc">r/ChordPlay • Join discussion &amp; requests</string>
-    <string name="github_repository_desc">code4nigel/ChordPlay • Star &amp; contribute</string>
-    <string name="github_issues_desc">github.com/code4nigel/ChordPlay • Source code &amp; issues</string>
+    <string name="reddit_community_desc">WhatsApp • Join discussion &amp; requests</string>
+    <string name="github_repository_desc">code4nigel/PivMusic • Star &amp; contribute</string>
+    <string name="github_issues_desc">github.com/code4nigel/PivMusic • Source code &amp; issues</string>
     <string name="developer_avatar">Developer Avatar</string>
     <string name="rename_preset">Rename preset</string>
     <string name="delete_preset">Delete preset</string>
@@ -1602,21 +1602,21 @@
     <string name="onboarding_hero_tagline">Music sounds better with you</string>
     <string name="onboarding_identity_placeholder">Your name (local identity)</string>
     <string name="onboarding_restore_identity">Restore</string>
-    <string name="onboarding_identity_saved_hint">Stored locally · Downloads/Music/ChordPlay/you</string>
+    <string name="onboarding_identity_saved_hint">Stored locally · Downloads/Music/PivMusic/you</string>
     <string name="onboarding_identity_restored">Restored %1$s (%2$d settings)</string>
     <string name="onboarding_welcome_back_restore">Welcome back, %1$s · Tap to restore</string>
     <string name="onboarding_github_tag">Star &amp; Contribute</string>
-    <string name="onboarding_reddit_tag" translatable="false">r/ChordPlay</string>
+    <string name="onboarding_reddit_tag" translatable="false">WhatsApp</string>
     <string name="player_animation_speed">Player animation speed</string>
     <string name="player_animation_speed_subtitle">Adjust how fast player-to-queue and player-to-lyrics transitions animate</string>
     <string name="miniplayer_animation_speed">Miniplayer animation speed</string>
     <string name="miniplayer_animation_speed_subtitle">Adjust how fast the mini player expands and minimizes</string>
     <string name="sync_identity_card">Save Pass Card &amp; Identity</string>
-    <string name="sync_identity_card_subtitle">Saves your Pass PNG card, settings &amp; stats to Downloads/Music/ChordPlay/you</string>
+    <string name="sync_identity_card_subtitle">Saves your Pass PNG card, settings &amp; stats to Downloads/Music/PivMusic/you</string>
     <string name="sync_identity_saved">Pass Card saved to %1$s</string>
     <string name="sync_identity_failed">Could not save identity: %1$s</string>
     <string name="restore_identity_pass">Restore from Pass Card (PNG / JSON)</string>
-    <string name="restore_identity_pass_subtitle">Pick a ChordPlay Pass image or identity file to restore settings &amp; stats</string>
+    <string name="restore_identity_pass_subtitle">Pick a PivMusic Pass image or identity file to restore settings &amp; stats</string>
 
     
     <string name="drive_backup_title">Google Drive backup</string>
@@ -1639,7 +1639,7 @@
     <string name="drive_frequency_weekly">Weekly</string>
     <string name="drive_frequency_monthly">Monthly</string>
     <string name="drive_auto_sync_header">Auto sync</string>
-    <string name="drive_auto_sync_footer">Uploads your ChordPlay identity, settings, and listening, and syncs other devices in the background while battery isn\'t low.</string>
+    <string name="drive_auto_sync_footer">Uploads your PivMusic identity, settings, and listening, and syncs other devices in the background while battery isn\'t low.</string>
     <string name="drive_choose_device">Choose this phone\'s device</string>
     <string name="drive_choose_device_subtitle">Back up as a new device, or restore as one already in Drive</string>
     <string name="drive_device_not_set">Choose device</string>
@@ -1661,7 +1661,7 @@
     <string name="drive_rename_title">Rename this phone</string>
     <string name="drive_rename_message">Your other devices show this phone by this name.</string>
     <string name="drive_restore_as_done">Now syncing as %1$s · %2$s</string>
-    <string name="drive_restore_as_footer">This phone becomes the device you pick: its ChordPlay identity, settings, and listening replace this phone\'s.</string>
+    <string name="drive_restore_as_footer">This phone becomes the device you pick: its PivMusic identity, settings, and listening replace this phone\'s.</string>
     <string name="drive_restore_as_header">Restore as</string>
     <string name="drive_restore_as_subtitle">Pick a device in your Drive to continue as</string>
     <string name="drive_restore_as_title">Restore as another device</string>
@@ -1676,12 +1676,12 @@
     <string name="drive_this_phone_header">This phone</string>
     <string name="drive_this_phone_subtitle">The device this phone backs up as</string>
     <string name="drive_restore_confirm_title">Restore as %1$s?</string>
-    <string name="drive_restore_confirm_body">This phone becomes %1$s. Its ChordPlay identity, settings, and listening history replace this phone\'s, and this phone will sync as %1$s.</string>
+    <string name="drive_restore_confirm_body">This phone becomes %1$s. Its PivMusic identity, settings, and listening history replace this phone\'s, and this phone will sync as %1$s.</string>
     <string name="drive_disconnect_confirm_body">Syncing stops. Everything already in your Drive is kept, and your other devices\' listening is removed from Replay until you connect again.</string>
     <string name="drive_backup_row_subtitle">Back up identity, settings &amp; Replay across devices</string>
     <string name="drive_over_cellular">Sync over mobile data</string>
     <string name="drive_over_cellular_subtitle">When off, automatic syncs wait for Wi-Fi</string>
-    <string name="drive_included_identity_header">ChordPlay Identity</string>
+    <string name="drive_included_identity_header">PivMusic Identity</string>
     <string name="drive_included_identity_subtitle">Unique ID %1$s and preferences are included in sync</string>
     <string name="drive_sync_status_header">Sync status</string>
 
@@ -1689,7 +1689,7 @@
     <string name="replay_year_open">Open your Replay %1$s</string>
     <string name="replay_year_building">Building your year…</string>
     <string name="replay_year_opener_start">Your</string>
-    <string name="replay_year_opener_end">in ChordPlay</string>
+    <string name="replay_year_opener_end">in PivMusic</string>
     <string name="replay_year_opener_detail">Let’s look back at what you played.</string>
     <string name="replay_year_minutes_start">This year you listened for</string>
     <plurals name="replay_year_minutes_word">
@@ -1818,7 +1818,7 @@
     <string name="enable_logging_subtitle">Records app logs and device info only while enabled so you can attach them to bug reports</string>
     <string name="enable_logging_running">Logging active, including after app restarts. Turn off to share or save the log.</string>
     <string name="enable_logging_confirm_title">Enable diagnostic logging?</string>
-    <string name="enable_logging_confirm_message">While enabled, ChordPlay records internal app events, playback diagnostics, crashes, and device details (%1$s, %2$s, app %3$s) to a local log file. Logging stays active across restarts until you turn it off, and nothing is sent automatically.</string>
+    <string name="enable_logging_confirm_message">While enabled, PivMusic records internal app events, playback diagnostics, crashes, and device details (%1$s, %2$s, app %3$s) to a local log file. Logging stays active across restarts until you turn it off, and nothing is sent automatically.</string>
     <string name="enable_logging_confirm_action">Enable logging</string>
     <string name="log_ready_title">Log recorded</string>
     <string name="log_ready_message">The log is %1$s. Share it, or save it to your phone\'s storage.</string>
@@ -1848,7 +1848,7 @@
     <string name="spotify_tos_warning_title">Spotify Terms of Service notice</string>
     <string name="spotify_tos_warning">This feature uses your personal Spotify session cookie (sp_dc) because Spotify does not offer a public API for Canvas or private library access here. Your cookie stays encrypted on this device and is sent only to Spotify, but using unofficial session tokens may violate Spotify\'s Terms of Service.</string>
     <string name="spotify_tos_continue">Continue to sign in</string>
-    <string name="update_signature_mismatch_body">ChordPlay %1$s uses a new signing key, so Android requires a one-time clean reinstall.</string>
+    <string name="update_signature_mismatch_body">PivMusic %1$s uses a new signing key, so Android requires a one-time clean reinstall.</string>
     <string name="update_signature_mismatch_steps">Back up first in Settings → Backup &amp; Restore, save the APK to Downloads so uninstalling doesn\'t delete it, then uninstall and install the saved APK.</string>
     <string name="save_apk_to_downloads">Save APK to Downloads</string>
     <string name="apk_saved_to_downloads">Saved %1$s to Downloads</string>

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/mpx4/PivMusic>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -216,7 +216,7 @@ fun AboutSection(
                     Spacer(Modifier.height(10.dp))
 
                     Text(
-                        text = "ChordPlay",
+                        text = "PivMusic",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -418,7 +418,7 @@ fun AboutSection(
                                 subtitle = stringResource(R.string.reddit_community_subtitle),
                                 onClick = {
                                     runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.reddit.com/r/ChordPlay/")))
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/sugerindo")))
                                     }
                                 },
                             )
@@ -433,7 +433,7 @@ fun AboutSection(
                                 subtitle = "code4nigel/ChordPlay",
                                 onClick = {
                                     runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/code4nigel/ChordPlay")))
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpx4/PivMusic")))
                                     }
                                 },
                             )
@@ -448,7 +448,7 @@ fun AboutSection(
                                 subtitle = stringResource(R.string.latest_releases_subtitle),
                                 onClick = {
                                     runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/code4nigel/ChordPlay/releases")))
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpx4/PivMusic/releases")))
                                     }
                                 },
                             )
@@ -505,7 +505,7 @@ fun AboutSection(
                         ),
                     )
                     append("ChordPlay $version by Shivanshu (code4nigel)\n")
-                    withLink(LinkAnnotation.Url("https://github.com/code4nigel/ChordPlay", linkStyles)) {
+                    withLink(LinkAnnotation.Url("https://github.com/mpx4/PivMusic", linkStyles)) {
                         append("GitHub")
                     }
                     append("   ")
@@ -513,7 +513,7 @@ fun AboutSection(
                         append("Developer")
                     }
                     append("   ")
-                    withLink(LinkAnnotation.Url("https://github.com/code4nigel/ChordPlay/releases", linkStyles)) {
+                    withLink(LinkAnnotation.Url("https://github.com/mpx4/PivMusic/releases", linkStyles)) {
                         append("Releases")
                     }
                 },

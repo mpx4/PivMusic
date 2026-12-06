@@ -178,7 +178,7 @@ object ChordPlayPassPng {
         }
         canvas.drawRoundRect(RectF(2f, 2f, w - 2f, h - 2f), 48f, 48f, borderPaint)
 
-        // Header pill: "CHORDPLAY PASS"
+        // Header pill: "PIVMUSIC PASS"
         val badgeRect = RectF(64f, 58f, 344f, 112f)
         val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(0xFFFFFFFF.toInt(), 30) }
         val badgeStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -195,7 +195,7 @@ object ChordPlayPassPng {
             letterSpacing = 0.12f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText("CHORDPLAY PASS", 90f, 93f, labelPaint)
+        canvas.drawText("PIVMUSIC PASS", 90f, 93f, labelPaint)
 
         // Identity Code (CP-XXXX)
         val codePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -228,7 +228,7 @@ object ChordPlayPassPng {
             textSize = 20f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
-        canvas.drawText("Import this image in ChordPlay to restore settings & stats", 66f, h - 62f, footerPaint)
+        canvas.drawText("Import this image in PivMusic to restore settings & stats", 66f, h - 62f, footerPaint)
 
         // 11-bar spectrum fingerprint at bottom-right
         val barWidth = 14f

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/mpx4/PivMusic>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -49,7 +49,7 @@ import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.ui.components.CommunitySupportDialog
 import com.music.bitchord.ui.components.GitHubIconBadge
 import com.music.bitchord.ui.components.GLASS_EDGE_WIDTH
-import com.music.bitchord.ui.components.RedditIconBadge
+import com.music.bitchord.ui.components.WhatsAppIconBadge
 import com.music.bitchord.ui.components.isGlassSupported
 import com.music.bitchord.ui.components.lightweightLiquidGlass
 import com.music.bitchord.ui.onboarding.OnboardingState
@@ -191,12 +191,12 @@ fun SupportSection(
                 },
                 onRedditClick = {
                     runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.reddit.com/r/ChordPlay/")))
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/sugerindo")))
                     }
                 },
                 onRepoClick = {
                     runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/code4nigel/ChordPlay")))
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpx4/PivMusic")))
                     }
                 },
                 onDevProfileClick = {
@@ -221,7 +221,7 @@ fun SupportSection(
                     SettingsRow(
                         leading = {
                             Image(
-                                painter = painterResource(R.drawable.ic_chordplay_squircle),
+                                painter = painterResource(R.drawable.pivmusic_logo),
                                 contentDescription = null,
                                 modifier = Modifier
                                     .size(34.dp)
@@ -437,13 +437,13 @@ private fun DeveloperHeroCard(
                 if (showRedditTile) {
                     CommunitySquareTile(
                         title = "Reddit",
-                        handle = "r/ChordPlay",
+                        handle = "WhatsApp",
                         accent = Color(0xFFFF4500),
                         useGlass = useGlass,
                         onClick = onRedditClick,
                         modifier = tileModifier,
                     ) {
-                        RedditIconBadge(size = 32.dp)
+                        WhatsAppIconBadge(size = 32.dp)
                     }
                 }
                 if (showRepoTile) {

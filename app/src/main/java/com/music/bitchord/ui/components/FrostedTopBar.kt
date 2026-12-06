@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
- * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/mpx4/PivMusic>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -626,7 +626,7 @@ private fun HomeMorphingBrandLockup(
 
         // Morphing ChordPlay wordmark: stacked beneath icon at rest, tucked beside icon when scrolled
         Text(
-            text = "ChordPlay",
+            text = "PivMusic",
             style = MaterialTheme.typography.headlineSmall.copy(
                 fontSize = expandedFontSize,
                 lineHeight = 30.sp,
@@ -800,7 +800,7 @@ private fun ChordPlayPullRefreshIcon(
         if (logoAlpha > 0.01f) {
             Icon(
                 painter = painterResource(Res.drawable.ic_logo),
-                contentDescription = "ChordPlay",
+                contentDescription = "PivMusic",
                 tint = primaryColor,
                 modifier = Modifier
                     .size(iconSize)

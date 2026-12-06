@@ -56,9 +56,9 @@ fun GitHubIconBadge(
     }
 }
 
-/** Glossy gradient badge icon for Reddit links (shared by Welcome & Settings). */
+/** Glossy gradient badge icon for WhatsApp links (shared by Welcome & Settings). */
 @Composable
-fun RedditIconBadge(
+fun WhatsAppIconBadge(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -68,14 +68,14 @@ fun RedditIconBadge(
             .clip(CircleShape)
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFFFF6B35), Color(0xFFFF4500)),
+                    listOf(Color(0xFF25D366), Color(0xFF128C7E)),
                 ),
             )
             .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_reddit),
+            painter = painterResource(R.drawable.ic_whatsapp),
             contentDescription = null,
             tint = Color.White,
             modifier = Modifier.size(size * 0.57f),

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/mpx4/PivMusic>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -340,8 +340,8 @@ internal fun ChordPlayIdentityCard(
             ) {
                 val iconShape = RoundedCornerShape(15.dp)
                 Image(
-                    painter = painterResource(R.drawable.ic_chordplay_squircle),
-                    contentDescription = "ChordPlay",
+                    painter = painterResource(R.drawable.pivmusic_logo),
+                    contentDescription = "PivMusic",
                     modifier = Modifier
                         .size(48.dp)
                         .clip(iconShape)
