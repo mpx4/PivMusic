@@ -6621,7 +6621,7 @@ private fun BitChordApp(
 }
 
 private fun shareTrack(context: Context, song: Song) {
-    val url = "https://music.youtube.com/watch?v=${song.videoId}"
+    val url = "https://music.piv.lol/t/${song.videoId}"
     val shareText = buildString {
         append(song.title)
         if (song.artist.isNotBlank()) append(" — ${song.artist}")

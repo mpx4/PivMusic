@@ -176,14 +176,17 @@ data class WaveIdentitySignature(
 }
 
 /**
- * Local portable identity file saved under `Downloads/Music/ChordPlay/you/`.
+ * Local portable identity file saved under `Downloads/Music/PivMusic/you/`.
  * Bundles the listener's name, deterministic wave code, [AppSettings], and
  * [ListeningStats] so reinstalling or opening on this device restores their full setup.
  */
 object ChordPlayIdentityStore {
 
-    const val RELATIVE_SUBDIR = "Music/ChordPlay/you"
-    const val DISPLAY_FOLDER = "Downloads/Music/ChordPlay/you"
+    /** New PivMusic identity destination for files created by this app. */
+    const val RELATIVE_SUBDIR = "Music/PivMusic/you"
+    const val DISPLAY_FOLDER = "Downloads/Music/PivMusic/you"
+    /** Legacy destination remains readable so existing cards/backups continue to work. */
+    private const val LEGACY_RELATIVE_SUBDIR = "Music/ChordPlay/you"
     private const val IDENTITY_TAG = "chordplay_identity"
     private const val SCHEMA_VERSION = 1
     private const val MIME_JSON = "application/json"
@@ -232,12 +235,12 @@ object ChordPlayIdentityStore {
 
     internal fun fileNameForName(name: String): String {
         val slug = slugForName(name)
-        return if (slug.isNotEmpty()) "$slug.chordplay.json" else "you.chordplay.json"
+        return if (slug.isNotEmpty()) "$slug.pivmusic.json" else "you.pivmusic.json"
     }
 
     internal fun pngFileNameForName(name: String): String {
         val slug = slugForName(name)
-        return if (slug.isNotEmpty()) "$slug.chordplay.png" else "you.chordplay.png"
+        return if (slug.isNotEmpty()) "$slug.pivmusic.png" else "you.pivmusic.png"
     }
 
     private fun slugForName(name: String): String =
@@ -258,8 +261,8 @@ object ChordPlayIdentityStore {
 
     /**
      * Saves the listener's current identity, settings, and listening stats to
-     * `Downloads/Music/ChordPlay/you/` as both a `.chordplay.png` Pass card image
-     * (embedding the lossless gzipped identity payload) and `.chordplay.json`.
+     * `Downloads/Music/PivMusic/you/` as both a `.pivmusic.png` Pass card image
+     * (embedding the lossless gzipped identity payload) and `.pivmusic.json`.
      */
     suspend fun saveIdentity(context: Context, name: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
@@ -285,7 +288,7 @@ object ChordPlayIdentityStore {
     }
 
     /**
-     * Saves only the Wave Identity Pass PNG card image (`<slug>.chordplay.png`) carrying
+     * Saves only the Wave Identity Pass PNG card image (`<slug>.pivmusic.png`) carrying
      * the complete lossless settings & stats payload in its `zTXt` chunk.
      */
     suspend fun savePassImage(context: Context, name: String): Result<String> = withContext(Dispatchers.IO) {
@@ -324,7 +327,7 @@ object ChordPlayIdentityStore {
     }
 
     /**
-     * Scans `Downloads/Music/ChordPlay/you` for readable identity files (`.json` or `.png` Pass cards)
+     * Scans the PivMusic identity folder and the legacy ChordPlay folder for readable identity files (`.json` or `.png` Pass cards)
      * so onboarding can offer one-tap restoration.
      */
     suspend fun discoverLocalIdentities(context: Context): List<DiscoveredIdentity> =
@@ -339,35 +342,36 @@ object ChordPlayIdentityStore {
 
             runCatching {
                 @Suppress("DEPRECATION")
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    RELATIVE_SUBDIR,
-                )
-                if (dir.exists() && dir.isDirectory) {
-                    dir.listFiles { file ->
-                        file.isFile && (
-                            file.name.endsWith(".json", ignoreCase = true) ||
-                                file.name.endsWith(".chordplay.png", ignoreCase = true) ||
-                                file.name.endsWith(".png", ignoreCase = true)
+                listOf(RELATIVE_SUBDIR, LEGACY_RELATIVE_SUBDIR).forEach { relativeSubdir ->
+                    val dir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        relativeSubdir,
+                    )
+                    if (dir.exists() && dir.isDirectory) {
+                        dir.listFiles { file ->
+                            file.isFile && (
+                                file.name.endsWith(".json", ignoreCase = true) ||
+                                    file.name.endsWith(".pivmusic.png", ignoreCase = true) ||
+                                    file.name.endsWith(".chordplay.png", ignoreCase = true) ||
+                                    file.name.endsWith(".png", ignoreCase = true)
                             )
-                    }?.forEach { file ->
-                        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@forEach
-                        decodeIdentityBytes(bytes)?.let { parsed ->
-                            found.add(
-                                DiscoveredIdentity(
-                                    name = parsed.listenerName.ifBlank { parsed.identityCode },
-                                    code = parsed.identityCode,
-                                    updatedAt = parsed.updatedAt,
-                                    settingsCount = parsed.backup.settings.size,
-                                    monthsCount = parsed.backup.listening.size,
-                                    uri = Uri.fromFile(file),
-                                ),
-                            )
+                        }?.forEach { file ->
+                            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@forEach
+                            decodeIdentityBytes(bytes)?.let { parsed ->
+                                found.add(
+                                    DiscoveredIdentity(
+                                        name = parsed.listenerName.ifBlank { parsed.identityCode },
+                                        code = parsed.identityCode,
+                                        updatedAt = parsed.updatedAt,
+                                        settingsCount = parsed.backup.settings.size,
+                                        monthsCount = parsed.backup.listening.size,
+                                        uri = Uri.fromFile(file),
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
-            }
-
             found
                 .distinctBy { it.code to it.name.lowercase(Locale.ROOT) }
                 .sortedByDescending { it.updatedAt }
@@ -489,8 +493,8 @@ object ChordPlayIdentityStore {
         resolver.query(
             collection,
             arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND (${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? OR ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?)",
-            arrayOf("%$RELATIVE_SUBDIR%", "%.json", "%.png"),
+            "(${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?) AND (${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? OR ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?)",
+            arrayOf("%$RELATIVE_SUBDIR%", "%$LEGACY_RELATIVE_SUBDIR%", "%.json", "%.png"),
             "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
