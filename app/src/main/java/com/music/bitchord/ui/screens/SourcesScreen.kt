@@ -113,7 +113,7 @@ fun SourcesScreen(
      */
     onEditSource: (SourceConfig) -> Unit,
     /** Asks the activity to open an addon's quality list — raised for the same reason as [onEditSource]. */
-    onChooseSourceQuality: (SourceConfig) -> Unit,
+    onChooseSourceQuality: (SourceConfig) -> Unit = {},
     /**
      * Asks the activity to open the WebDAV editor — raised for the same
      * reason as [onEditSource]: the frosted alert cannot be drawn from inside
