@@ -3116,8 +3116,6 @@ class PlaybackService : MediaLibraryService() {
         }
 
         private companion object {
-        /** Whether an Android Auto/car media controller is currently connected. */
-        val isCarConnected = kotlinx.coroutines.flow.MutableStateFlow(false)
             /** Media3 and the coroutine machinery both wrap; nothing nests deeper than this. */
             const val CAUSE_DEPTH = 8
         }
@@ -8031,6 +8029,8 @@ class PlaybackService : MediaLibraryService() {
             .build()
 
     private companion object {
+        /** Whether an Android Auto/car media controller is currently connected. */
+        val isCarConnected = kotlinx.coroutines.flow.MutableStateFlow(false)
         const val MEDIA_ROOT_ID = "root"
         const val MEDIA_RECENTS_ID = "recents"
         const val MEDIA_QUICK_PICKS_ID = "quick_picks"
