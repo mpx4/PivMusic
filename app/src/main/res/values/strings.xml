@@ -1557,7 +1557,7 @@
     <string name="onboarding_connect">Connect</string>
     <string name="onboarding_youtube_music">YouTube Music</string>
     <string name="onboarding_wifi">Wi-Fi</string>
-    <string name="support_community_footer">Join our community on Reddit, report bugs, and follow development on GitHub.</string>
+    <string name="support_community_footer">Join our community on WhatsApp, report bugs, and follow development on GitHub.</string>
     <string name="onboarding_cellular">Mobile data</string>
     <string name="onboarding_glass_strength">Glass strength</string>
     <string name="check_for_updates">Check for updates</string>
@@ -1575,10 +1575,10 @@
     <string name="chordplay_repo_tile_title">PivMusic</string>
     <string name="chordplay_repo_tile_subtitle">GitHub Repo</string>
     <string name="dev_profile_tile_title">Dev Profile</string>
-    <string name="developer_role_subtitle">@code4nigel • Lead Developer &amp; Maintainer</string>
+    <string name="developer_role_subtitle">@mpx4 • Lead Developer &amp; Maintainer</string>
     <string name="reddit_community_desc">WhatsApp • Join discussion &amp; requests</string>
-    <string name="github_repository_desc">code4nigel/PivMusic • Star &amp; contribute</string>
-    <string name="github_issues_desc">github.com/code4nigel/PivMusic • Source code &amp; issues</string>
+    <string name="github_repository_desc">mpx4/PivMusic • Star &amp; contribute</string>
+    <string name="github_issues_desc">github.com/mpx4/PivMusic • Source code &amp; issues</string>
     <string name="developer_avatar">Developer Avatar</string>
     <string name="rename_preset">Rename preset</string>
     <string name="delete_preset">Delete preset</string>

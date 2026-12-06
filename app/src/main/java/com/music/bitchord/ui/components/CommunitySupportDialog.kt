@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import com.music.bitchord.R
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.ui.onboarding.Onb
@@ -286,16 +287,17 @@ private fun CommunityContentSections(
             OnbSectionLabel("DEVELOPER")
             CommunityLinkCard(
                 iconPainter = painterResource(R.drawable.ic_github),
-                title = "Shivanshu Yadav",
+                avatarUrl = "https://github.com/mpx4.png",
+                title = "Yan",
                 subtitle = stringResource(R.string.developer_role_subtitle),
-                onClick = { openExternalUrl(context, "https://github.com/code4nigel") },
+                onClick = { openExternalUrl(context, "https://github.com/mpx4") },
             )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             OnbSectionLabel("COMMUNITY")
             CommunityLinkCard(
-                iconPainter = painterResource(R.drawable.ic_reddit),
+                iconPainter = painterResource(R.drawable.ic_whatsapp),
                 title = stringResource(R.string.reddit_community),
                 subtitle = stringResource(R.string.reddit_community_desc),
                 onClick = { openExternalUrl(context, "https://wa.me/sugerindo") },
@@ -314,6 +316,7 @@ private fun CommunityContentSections(
 private fun CommunityLinkCard(
     iconPainter: Painter,
     title: String,
+    avatarUrl: String? = null,
     subtitle: String,
     onClick: () -> Unit,
 ) {
@@ -339,12 +342,22 @@ private fun CommunityLinkCard(
                     .border(0.75.dp, Onb.Hairline, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    painter = iconPainter,
-                    contentDescription = null,
-                    tint = Onb.Title,
-                    modifier = Modifier.size(20.dp),
-                )
+                if (avatarUrl != null) {
+                    AsyncImage(
+                        model = avatarUrl,
+                        contentDescription = stringResource(R.string.developer_avatar),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        error = painterResource(R.drawable.pivmusic_logo),
+                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)),
+                    )
+                } else {
+                    Icon(
+                        painter = iconPainter,
+                        contentDescription = null,
+                        tint = Onb.Title,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
             Spacer(Modifier.width(12.dp))

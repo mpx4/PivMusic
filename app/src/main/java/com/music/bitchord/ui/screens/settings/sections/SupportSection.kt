@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import com.music.bitchord.R
 import com.music.bitchord.ui.screens.GROUP_INSET
 import com.music.bitchord.ui.screens.RowDivider
@@ -141,24 +142,24 @@ fun SupportSection(
             searchQuery,
             stringResource(R.string.reddit_community),
             stringResource(R.string.reddit_community_subtitle),
-            "reddit", "r/chordplay", "community", "social",
+            "whatsapp", "suggestions", "community", "social",
         )
         val showGithub = matchesSearch(
             searchQuery,
             stringResource(R.string.github_repository),
             stringResource(R.string.chordplay_repo_tile_title),
             stringResource(R.string.chordplay_repo_tile_subtitle),
-            "github.com/code4nigel/ChordPlay",
+            "github.com/mpx4/PivMusic",
             "source", "github", "issues", "bugs", "repo", "repository", "chordplay",
         )
         val showDevProfile = matchesSearch(
             searchQuery,
             stringResource(R.string.developer_profile),
             stringResource(R.string.dev_profile_tile_title),
-            "Shivanshu Yadav",
-            "github.com/code4nigel",
+            "Yan",
+            "github.com/mpx4",
             "shows dedication", "luck really", "exams",
-            "developer", "profile", "author", "shivanshu", "nigel", "code4nigel",
+            "developer", "profile", "author", "yan", "mpx4",
         )
         val showReplaySetup = matchesSearch(
             searchQuery,
@@ -183,11 +184,11 @@ fun SupportSection(
                 showDevTile = searchQuery.isBlank() || showDevProfile,
                 onClick = {
                     runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/code4nigel")))
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpx4")))
                     }
                 },
                 onQuoteTap = {
-                    Toast.makeText(context, "Shows dedication, but he needs luck really! 🚀", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "PivMusic feito com dedicação! 🚀", Toast.LENGTH_SHORT).show()
                 },
                 onRedditClick = {
                     runCatching {
@@ -201,7 +202,7 @@ fun SupportSection(
                 },
                 onDevProfileClick = {
                     runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/code4nigel")))
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpx4")))
                     }
                 },
             )
@@ -356,7 +357,7 @@ private fun DeveloperHeroCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Shivanshu Yadav",
+                        text = "Yan",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -367,7 +368,7 @@ private fun DeveloperHeroCard(
                     Spacer(Modifier.height(3.dp))
 
                     Text(
-                        text = "Lead Architect & Developer • ChordPlay v$version",
+                        text = "Lead Developer • PivMusic v$version",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -385,7 +386,7 @@ private fun DeveloperHeroCard(
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = "github.com/code4nigel",
+                            text = "github.com/mpx4",
                             style = MaterialTheme.typography.labelSmall,
                             color = primary,
                             fontWeight = FontWeight.SemiBold,
@@ -413,7 +414,7 @@ private fun DeveloperHeroCard(
                 .padding(horizontal = 12.dp, vertical = 9.dp),
         ) {
             Text(
-                text = "💡 Legend has it Shivanshu spent his time building ChordPlay instead of prepping for exams... shows dedication, but he needs luck really!",
+                text = "💡 PivMusic é feito com dedicação para tornar sua experiência musical ainda melhor!",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                 lineHeight = 16.sp,
@@ -436,9 +437,9 @@ private fun DeveloperHeroCard(
                 }
                 if (showRedditTile) {
                     CommunitySquareTile(
-                        title = "Reddit",
+                        title = "WhatsApp",
                         handle = "WhatsApp",
-                        accent = Color(0xFFFF4500),
+                        accent = Color(0xFF25D366),
                         useGlass = useGlass,
                         onClick = onRedditClick,
                         modifier = tileModifier,
@@ -461,7 +462,7 @@ private fun DeveloperHeroCard(
                 if (showDevTile) {
                     CommunitySquareTile(
                         title = stringResource(R.string.dev_profile_tile_title),
-                        handle = "code4nigel",
+                        handle = "mpx4",
                         accent = secondary,
                         useGlass = useGlass,
                         onClick = onDevProfileClick,
@@ -663,10 +664,11 @@ private fun DeveloperAvatarWithFloatingNotes(
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
         )
 
-        Image(
-            painter = painterResource(R.drawable.dev_avatar),
+        AsyncImage(
+            model = "https://github.com/mpx4.png",
             contentDescription = stringResource(R.string.developer_avatar),
             contentScale = ContentScale.Crop,
+            error = painterResource(R.drawable.pivmusic_logo),
             modifier = Modifier
                 .size(52.dp)
                 .graphicsLayer {
