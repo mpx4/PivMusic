@@ -1,6 +1,18 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -22,7 +34,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
+import dev.chrisbanes.haze.materials.HazeMaterials
+import com.music.bitchord.ui.components.optimizedHazeEffect
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.DragInteraction
@@ -93,6 +110,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -527,6 +545,7 @@ internal fun CurrentLyricStrip(
     lyricsUnavailable: Boolean,
     loadingText: String,
     onClick: () -> Unit,
+    textStyle: TextStyle? = null,
 ) {
     Box(
         modifier = Modifier
@@ -546,6 +565,7 @@ internal fun CurrentLyricStrip(
                 durationMs = durationMs,
                 onClick = onClick,
                 modifier = Modifier.fillMaxWidth(),
+                textStyle = textStyle,
             )
         } else if (lyricsUnavailable) {
             LyricsUnavailableLine(
@@ -576,9 +596,20 @@ internal class LyricPlayhead(
     private val position: PlaybackPosition,
     private val offsetMs: State<Int>,
 ) {
+    val rawPositionMs: Long get() = position.positionMs
+
+    val lyricsOffsetMs: Int get() = offsetMs.value
+
     val positionMs: Long get() = adjustedLyricsPosition(position.positionMs, offsetMs.value)
 
     val sampledAtNanos: Long get() = position.sampledAtNanos
+
+    /**
+     * Player-only jump counter (seek / skip / repeat). Kept separate from
+     * [lyricsOffsetMs] so adjusting sync offset shifts displayed lyric time
+     * directly without triggering a jump/glide loop.
+     */
+    val seekDiscontinuity: Long get() = position.seeks.toLong()
 
     /**
      * Changes whenever the lyrics are meant to jump: the player seeking, or the
@@ -619,17 +650,20 @@ internal fun rememberLyricClock(
     val clock = remember(trackKey) {
         mutableLongStateOf(Snapshot.withoutReadObservation { playhead.positionMs })
     }
-    val engine = remember(trackKey) { LyricClock(clock.longValue) }
+    val engine = remember(trackKey) {
+        LyricClock(Snapshot.withoutReadObservation { playhead.rawPositionMs })
+    }
 
-    // Not moving: each reading is the truth, including a seek made while paused.
-    // Followed off the snapshot rather than read here, so a reading recomposes
-    // nothing.
+    // Not moving: each reading is the truth, including a seek or sync-offset
+    // change made while paused. Followed off the snapshot rather than read
+    // here, so a reading recomposes nothing.
     if (!isPlaying) {
         LaunchedEffect(engine, playhead) {
-            snapshotFlow { playhead.positionMs }.collect { positionMs ->
-                engine.hold(positionMs, nanosToMs(System.nanoTime()))
-                clock.longValue = positionMs
-            }
+            snapshotFlow { playhead.rawPositionMs to playhead.lyricsOffsetMs }
+                .collect { (rawMs, offset) ->
+                    engine.hold(rawMs, nanosToMs(System.nanoTime()))
+                    clock.longValue = adjustedLyricsPosition(rawMs, offset)
+                }
         }
     }
 
@@ -660,9 +694,10 @@ internal fun rememberLyricClock(
                 val sampledAt = playhead.sampledAtNanos
                 clock.longValue = engine.frame(
                     nowMs = nanosToMs(now),
-                    reportedMs = playhead.positionMs,
+                    reportedMs = playhead.rawPositionMs,
                     sampledAtMs = if (sampledAt > 0L) nanosToMs(sampledAt) else Double.NaN,
-                    discontinuity = playhead.discontinuity,
+                    discontinuity = playhead.seekDiscontinuity,
+                    lyricOffsetMs = playhead.lyricsOffsetMs,
                 )
             }
         }
@@ -693,7 +728,7 @@ private const val SAME_CLOCK_NANOS = 250_000_000L
  * note rather than a drop shadow sitting under the line.
  */
 @Composable
-private fun SweptLyricLine(
+internal fun SweptLyricLine(
     line: LyricLine,
     clock: MutableLongState,
     style: TextStyle,
@@ -1262,20 +1297,20 @@ internal fun TranslationToggleButton(
     onClick: () -> Unit,
 ) {
     val active = showingTranslation || state is LyricsTranslationUiState.Loading
+    val primary = MaterialTheme.colorScheme.primary
     val tint = when {
-        !enabled || state is LyricsTranslationUiState.SameLanguage -> Color.White.copy(alpha = 0.42f)
-        active -> Color.White
-        else -> Color.White.copy(alpha = 0.78f)
+        !enabled || state is LyricsTranslationUiState.SameLanguage -> Color.White.copy(alpha = 0.40f)
+        active -> primary
+        else -> Color.White.copy(alpha = 0.90f)
     }
-    val discAlpha by animateFloatAsState(
-        targetValue = if (active) 0.34f else 0.18f,
-        label = "translateDisc",
-    )
+    val bgColor = if (active) primary.copy(alpha = 0.32f) else Color.Black.copy(alpha = 0.38f)
+    val borderColor = if (active) primary.copy(alpha = 0.75f) else primary.copy(alpha = 0.22f)
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(36.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = discAlpha))
+            .background(bgColor)
+            .border(width = 0.8.dp, color = borderColor, shape = CircleShape)
             .clickable(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
@@ -1313,20 +1348,20 @@ internal fun RomanizationToggleButton(
     onClick: () -> Unit,
 ) {
     val active = showingRomanization || state is LyricsTranslationUiState.Loading
+    val primary = MaterialTheme.colorScheme.primary
     val tint = when {
-        !enabled || state is LyricsTranslationUiState.SameLanguage -> Color.White.copy(alpha = 0.42f)
-        active -> Color.White
-        else -> Color.White.copy(alpha = 0.78f)
+        !enabled || state is LyricsTranslationUiState.SameLanguage -> Color.White.copy(alpha = 0.40f)
+        active -> primary
+        else -> Color.White.copy(alpha = 0.90f)
     }
-    val discAlpha by animateFloatAsState(
-        targetValue = if (active) 0.34f else 0.18f,
-        label = "romanizeDisc",
-    )
+    val bgColor = if (active) primary.copy(alpha = 0.32f) else Color.Black.copy(alpha = 0.38f)
+    val borderColor = if (active) primary.copy(alpha = 0.75f) else primary.copy(alpha = 0.22f)
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(36.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = discAlpha))
+            .background(bgColor)
+            .border(width = 0.8.dp, color = borderColor, shape = CircleShape)
             .clickable(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
@@ -1355,18 +1390,22 @@ internal fun RomanizationToggleButton(
     }
 }
 
-/** The button opening the lyrics appearance and font customization panel. */
+/** The button opening the lyrics appearance, options and offset customization panel. */
 @Composable
 internal fun LyricsStyleToggleButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val tint = if (enabled) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.42f)
+    val primary = MaterialTheme.colorScheme.primary
+    val tint = if (enabled) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.40f)
+    val bgColor = Color.Black.copy(alpha = 0.38f)
+    val borderColor = primary.copy(alpha = 0.22f)
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(36.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.18f))
+            .background(bgColor)
+            .border(width = 0.8.dp, color = borderColor, shape = CircleShape)
             .clickable(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
@@ -1377,10 +1416,150 @@ internal fun LyricsStyleToggleButton(
     ) {
         Icon(
             imageVector = Icons.Rounded.FormatSize,
-            contentDescription = "Lyrics Font & Styling",
+            contentDescription = stringResource(Res.string.lyrics_options),
             tint = tint,
             modifier = Modifier.size(19.dp),
         )
+    }
+}
+
+/**
+ * Unified Frosted Glass Lyrics Actions Pill.
+ * Houses: Font Style (TT), Translation (文A), and Romanization (Globe) in a cohesive glassy capsule.
+ */
+@Composable
+internal fun GlassyLyricsActions(
+    showingRomanization: Boolean,
+    romanizationState: LyricsTranslationUiState,
+    onToggleRomanization: () -> Unit,
+    showingTranslation: Boolean,
+    translationState: LyricsTranslationUiState,
+    onToggleTranslation: () -> Unit,
+    onOpenStyle: () -> Unit,
+    enabled: Boolean = true,
+    palette: MeshPalette = remember { MeshPalette(emptyList()) },
+    modifier: Modifier = Modifier,
+    hazeState: HazeState? = null,
+) {
+    val haptics = rememberHaptics()
+    val haze = hazeState ?: LocalPlayerHazeState.current
+
+    val primary = MaterialTheme.colorScheme.primary
+
+    Row(
+        modifier = modifier
+            .videoDockGlassPill(hazeState = haze)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        // 1. Font Style (TT)
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {
+                        haptics.play(Haptic.Tap)
+                        onOpenStyle()
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FormatSize,
+                contentDescription = stringResource(Res.string.lyrics_options),
+                tint = if (enabled) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.40f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        // 2. Translation (文A)
+        val transActive = showingTranslation || translationState is LyricsTranslationUiState.Loading
+        val transBg = if (transActive) primary.copy(alpha = 0.35f) else Color.Transparent
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(transBg)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {
+                        haptics.play(Haptic.Tap)
+                        onToggleTranslation()
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (translationState is LyricsTranslationUiState.Loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(15.dp),
+                    color = primary,
+                    strokeWidth = 1.7.dp,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Translate,
+                    contentDescription = stringResource(
+                        if (showingTranslation) Res.string.show_original_lyrics
+                        else Res.string.translate_lyrics,
+                    ),
+                    tint = when {
+                        !enabled || translationState is LyricsTranslationUiState.SameLanguage -> Color.White.copy(alpha = 0.40f)
+                        transActive -> primary
+                        else -> Color.White.copy(alpha = 0.90f)
+                    },
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        // 3. Romanization (Globe)
+        val romActive = showingRomanization || romanizationState is LyricsTranslationUiState.Loading
+        val romBg = if (romActive) primary.copy(alpha = 0.35f) else Color.Transparent
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(romBg)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {
+                        haptics.play(Haptic.Tap)
+                        onToggleRomanization()
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (romanizationState is LyricsTranslationUiState.Loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(15.dp),
+                    color = primary,
+                    strokeWidth = 1.7.dp,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Language,
+                    contentDescription = stringResource(
+                        if (showingRomanization) Res.string.show_original_lyrics
+                        else Res.string.romanize_lyrics,
+                    ),
+                    tint = when {
+                        !enabled || romanizationState is LyricsTranslationUiState.SameLanguage -> Color.White.copy(alpha = 0.40f)
+                        romActive -> primary
+                        else -> Color.White.copy(alpha = 0.90f)
+                    },
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
     }
 }
 
@@ -1390,12 +1569,16 @@ internal fun LyricsOffsetToggleButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val tint = if (enabled) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.42f)
+    val primary = MaterialTheme.colorScheme.primary
+    val tint = if (enabled) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.40f)
+    val bgColor = Color.Black.copy(alpha = 0.38f)
+    val borderColor = primary.copy(alpha = 0.22f)
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(36.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.18f))
+            .background(bgColor)
+            .border(width = 0.8.dp, color = borderColor, shape = CircleShape)
             .clickable(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
@@ -1509,6 +1692,32 @@ private fun Modifier.lyricParticles(
  */
 @Composable
 private fun LyricsSkeleton(modifier: Modifier = Modifier) {
+    val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val disableInfiniteLoops by PlayerSettings.disableInfiniteLoops.collectAsStateWithLifecycle()
+    val staticColor = Color.White.copy(alpha = 0.12f)
+    if (reduceAnimation || disableInfiniteLoops) {
+        Column(
+            modifier = modifier.padding(top = 40.dp),
+            verticalArrangement = Arrangement.spacedBy(SKELETON_BLOCK_GAP),
+        ) {
+            SKELETON_BLOCKS.forEach { rows ->
+                Column(verticalArrangement = Arrangement.spacedBy(SKELETON_LEADING)) {
+                    rows.forEach { fraction ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth(fraction)
+                                .height(SKELETON_BAR)
+                                .clip(RoundedCornerShape(4.dp))
+                                .drawWithCache {
+                                    onDrawBehind { drawRect(staticColor) }
+                                },
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     val sweep = rememberInfiniteTransition(label = "lyricsSkeleton").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -1537,24 +1746,32 @@ private fun LyricsSkeleton(modifier: Modifier = Modifier) {
                                 .fillMaxWidth(fraction)
                                 .height(SKELETON_BAR)
                                 .clip(RoundedCornerShape(4.dp))
-                                // Read in the draw block, not the body: a
-                                // pageful of these would otherwise recompose on
-                                // every frame, and all any of them needs per
-                                // frame is a fresh gradient.
+                                // Build one highlight shader per size change instead of
+                                // allocating a LinearGradient every frame per skeleton bar.
                                 .drawWithCache {
                                     val full = column.toPx()
                                     val band = full * 0.45f
-                                    val startX = -band + sweep.value * (full + band * 2)
-                                    val brush = Brush.horizontalGradient(
+                                    val baseFill = Color.White.copy(alpha = 0.10f)
+                                    val highlightBrush = Brush.horizontalGradient(
                                         colors = listOf(
-                                            Color.White.copy(alpha = 0.10f),
-                                            Color.White.copy(alpha = 0.26f),
-                                            Color.White.copy(alpha = 0.10f),
+                                            Color.Transparent,
+                                            Color.White.copy(alpha = 0.18f),
+                                            Color.Transparent,
                                         ),
-                                        startX = startX,
-                                        endX = startX + band,
+                                        startX = 0f,
+                                        endX = band,
                                     )
-                                    onDrawBehind { drawRect(brush) }
+                                    onDrawBehind {
+                                        drawRect(baseFill)
+                                        val startX = -band + sweep.value * (full + band * 2)
+                                        translate(left = startX) {
+                                            drawRect(
+                                                brush = highlightBrush,
+                                                topLeft = Offset.Zero,
+                                                size = Size(band, size.height),
+                                            )
+                                        }
+                                    }
                                 },
                         )
                     }
@@ -1709,6 +1926,8 @@ internal fun LyricsPanel(
 
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val lyricsBlur by PlayerSettings.lyricsBlur.collectAsStateWithLifecycle()
+    val customStyle by LyricsStyleManager.style.collectAsStateWithLifecycle()
+    val effectiveScale = customStyle.effectiveScale
     val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
 
     val glowing = !reduceAnimation && !reduceDynamicBlur && lyricsBlur &&
@@ -1794,16 +2013,18 @@ internal fun LyricsPanel(
     // browse on their own terms.
     // A newer line replaces an unfinished automatic scroll. Only a user's
     // browsing gesture should suspend following, not our own animation.
-    LaunchedEffect(focusLine, browsing, controlsOpen, active) {
+    val focusPosition = customStyle.highlightPosition
+    LaunchedEffect(focusLine, browsing, controlsOpen, active, focusPosition) {
         if (active && isSynced && !browsing &&
             focusLine >= 0 && focusLine in lines.indices
         ) {
-            snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
-            // Keep the same top anchor whether the playback controls are visible or hidden.
+            val vHeight = snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
             val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focusLine }
+            val itemSize = visible?.size ?: 0
+            val targetY = ((vHeight * focusPosition.fraction) - (itemSize * 0.4f)).coerceAtLeast(0f)
             when {
                 !placed -> {
-                    listState.scrollToItem(focusLine, scrollOffset = 0)
+                    listState.scrollToItem(focusLine, scrollOffset = -targetY.toInt())
                     placed = true
                 }
                 // Already on screen, which is the ordinary case of handing over
@@ -1812,20 +2033,17 @@ internal fun LyricsPanel(
                 // list's default spring.
                 visible != null -> {
                     val span = scrollLead(lines, clock.longValue).toInt()
-                    run = ScrollRun(run.id + 1, visible.offset.toFloat(), span)
-                    // The same curve the rows catch up on. Two different
-                    // curves and a row with no delay at all still trails the
-                    // list it is sitting in, which is most of the way to
-                    // looking like the panel cannot keep up with itself.
+                    val delta = visible.offset.toFloat() - targetY
+                    run = ScrollRun(run.id + 1, delta, span)
                     listState.animateScrollBy(
-                        value = visible.offset.toFloat(),
+                        value = delta,
                         animationSpec = tween(durationMillis = span, easing = LYRIC_EASING),
                     )
                 }
                 // Somewhere off screen — after a seek, or a long instrumental
                 // scrolled past. How far is not known without laying the rows
                 // out, so this hands back to the list's own staged scroll.
-                else -> listState.animateScrollToItem(focusLine, scrollOffset = 0)
+                else -> listState.animateScrollToItem(focusLine, scrollOffset = -targetY.toInt())
             }
         }
     }
@@ -1848,6 +2066,12 @@ internal fun LyricsPanel(
         return
     }
 
+    val density = LocalDensity.current
+    val focusPaddingTop = with(density) {
+        (viewportHeight * focusPosition.fraction).toDp()
+    }
+    val effectiveTopPadding = (40.dp - GLOW_ROOM + focusPaddingTop).coerceAtLeast(40.dp - GLOW_ROOM)
+
     LazyColumn(
         state = listState,
         modifier = modifier
@@ -1864,8 +2088,8 @@ internal fun LyricsPanel(
         // list hands that much back — otherwise the lines would sit a glow's
         // width further apart and further in than they used to.
         contentPadding = PaddingValues(
-            top = 40.dp - GLOW_ROOM,
-            bottom = with(LocalDensity.current) { viewportHeight.toDp() } * 0.8f,
+            top = effectiveTopPadding,
+            bottom = with(density) { viewportHeight.toDp() } * 0.8f,
             start = PLAYER_GUTTER - GLOW_ROOM,
             end = PLAYER_GUTTER - GLOW_ROOM,
         ),
@@ -2040,7 +2264,6 @@ internal fun LyricsPanel(
                 )
                 }
             } else {
-                val customStyle by LyricsStyleManager.style.collectAsStateWithLifecycle()
                 val alignEnd = duet && line.alignment == LyricAlignment.End
                 val chosenAlign = when {
                     customStyle.centerAligned -> TextAlign.Center
@@ -2049,8 +2272,8 @@ internal fun LyricsPanel(
                 }
                 val baseSize = if (isSynced) 34.sp else 30.sp
                 val baseLineHeight = if (isSynced) 41.sp else 38.sp
-                val scaledSize = baseSize * customStyle.sizeScale.scale
-                val scaledLineHeight = baseLineHeight * customStyle.sizeScale.scale
+                val scaledSize = baseSize * effectiveScale
+                val scaledLineHeight = baseLineHeight * effectiveScale
                 val resolvedFont = rememberLyricsFontFamily(customStyle)
                 val style = (if (isSynced) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium).copy(
                     fontFamily = resolvedFont,
@@ -2193,8 +2416,8 @@ internal fun LyricsPanel(
                 // seeks to the same place.
                 val sub = subReveal.lines?.getOrNull(index)
                 val subStyle = style.copy(
-                    fontSize = SUB_LYRIC_FONT_SIZE * customStyle.sizeScale.scale,
-                    lineHeight = SUB_LYRIC_LINE_HEIGHT * customStyle.sizeScale.scale,
+                    fontSize = SUB_LYRIC_FONT_SIZE * effectiveScale,
+                    lineHeight = SUB_LYRIC_LINE_HEIGHT * effectiveScale,
                     fontWeight = customStyle.weightChoice.weight,
                 )
                 // The answering voice is only on screen while it is being sung,
@@ -2295,8 +2518,8 @@ internal fun LyricsPanel(
                                 line = backing.withoutBracketPunctuation(),
                                 clock = clock,
                                 style = style.copy(
-                                    fontSize = BACKING_FONT_SIZE * customStyle.sizeScale.scale,
-                                    lineHeight = BACKING_LINE_HEIGHT * customStyle.sizeScale.scale,
+                                    fontSize = BACKING_FONT_SIZE * effectiveScale,
+                                    lineHeight = BACKING_LINE_HEIGHT * effectiveScale,
                                 ),
                                 isActive = isActive,
                                 sung = sung,
@@ -2325,8 +2548,8 @@ internal fun LyricsPanel(
                                         line = subBacking.withoutBracketPunctuation(),
                                         clock = clock,
                                         style = subStyle.copy(
-                                            fontSize = SUB_BACKING_FONT_SIZE * customStyle.sizeScale.scale,
-                                            lineHeight = SUB_BACKING_LINE_HEIGHT * customStyle.sizeScale.scale,
+                                            fontSize = SUB_BACKING_FONT_SIZE * effectiveScale,
+                                            lineHeight = SUB_BACKING_LINE_HEIGHT * effectiveScale,
                                         ),
                                         isActive = isActive,
                                         sung = sung,
@@ -2697,7 +2920,9 @@ private fun CurrentLyricLine(
     durationMs: Long,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    textStyle: TextStyle? = null,
 ) {
+    val resolvedStyle = textStyle ?: MaterialTheme.typography.titleMedium
     val isSynced = remember(lines) { lines.any { it.timeMs > 0L } }
     if (!isSynced) {
         Row(
@@ -2716,18 +2941,11 @@ private fun CurrentLyricLine(
             Spacer(Modifier.width(6.dp))
             Text(
                 text = stringResource(Res.string.open_lyrics),
-                style = MaterialTheme.typography.titleMedium,
+                style = resolvedStyle,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
-            )
-            Spacer(Modifier.width(6.dp))
-            Icon(
-                imageVector = BitChordIcons.ChevronRight,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.5f),
-                modifier = Modifier.size(14.dp),
             )
         }
         return
@@ -2809,30 +3027,22 @@ private fun CurrentLyricLine(
                 SweptLyricLine(
                     line = swept,
                     clock = clock,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = resolvedStyle,
                     dimAlpha = UNSUNG_ALPHA_STRIP,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Clip,
                     rise = false,
                 )
             } else {
                 Text(
                     text = lineText,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = resolvedStyle,
                     color = if (itemInstrumental) Color.White.copy(alpha = 0.5f) else Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Spacer(Modifier.width(6.dp))
-        // Disclosure hint: this strip opens the full lyrics screen.
-        Icon(
-            imageVector = BitChordIcons.ChevronRight,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.5f),
-            modifier = Modifier.size(14.dp),
-        )
     }
 }
 

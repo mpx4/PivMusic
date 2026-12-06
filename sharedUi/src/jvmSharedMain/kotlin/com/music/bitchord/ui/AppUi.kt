@@ -1,3 +1,14 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui
 
 import androidx.compose.runtime.Composable
@@ -8,6 +19,8 @@ import com.music.bitchord.data.settings.LibrarySort
 import com.music.bitchord.data.settings.LibraryViewMode
 import com.music.bitchord.data.settings.LibraryViewType
 import com.music.bitchord.data.settings.SpeedDialLayoutMode
+import com.music.bitchord.data.settings.SpeedDialSource
+import com.music.bitchord.data.settings.SpeedDialTileStyle
 import com.music.bitchord.data.model.ShelfItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +36,10 @@ interface AppUiHost {
     /** Visual design style (PivMusic modern vs Classic BitChord). */
     val appDesignStyle: StateFlow<AppDesignStyle>
         get() = MutableStateFlow(AppDesignStyle.CHORDPLAY)
+
+    /** True when dynamic song artwork palette is actively driving the theme (false for presets & custom preserved styles). */
+    val isDynamicTheme: StateFlow<Boolean>
+        get() = MutableStateFlow(true)
 
     /** A swipe on a track row plays it next rather than adding it to the end of the queue. */
     val swipeToPlayNext: StateFlow<Boolean>
@@ -60,9 +77,97 @@ interface AppUiHost {
 
     /** Layout mode for the Speed Dial section on Home. */
     val speedDialLayoutMode: StateFlow<SpeedDialLayoutMode>
-        get() = MutableStateFlow(SpeedDialLayoutMode.TWO_BY_THREE)
+        get() = MutableStateFlow(SpeedDialLayoutMode.THREE_BY_THREE)
 
     fun setSpeedDialLayoutMode(value: SpeedDialLayoutMode) {}
+
+    val speedDialSource: StateFlow<SpeedDialSource>
+        get() = MutableStateFlow(SpeedDialSource.SMART_BLEND)
+
+    fun setSpeedDialSource(value: SpeedDialSource) {}
+
+    val speedDialTileStyle: StateFlow<SpeedDialTileStyle>
+        get() = MutableStateFlow(SpeedDialTileStyle.FROSTED_GLASS)
+
+    fun setSpeedDialTileStyle(value: SpeedDialTileStyle) {}
+
+    val speedDialShowLabels: StateFlow<Boolean>
+        get() = MutableStateFlow(true)
+
+    fun setSpeedDialShowLabels(value: Boolean) {}
+
+    val speedDialLabelOverrides: StateFlow<Set<String>>
+        get() = MutableStateFlow(emptySet())
+
+    fun toggleSpeedDialTileLabel(item: ShelfItem) {}
+
+    val speedDialShowPinBadge: StateFlow<Boolean>
+        get() = MutableStateFlow(true)
+
+    fun setSpeedDialShowPinBadge(value: Boolean) {}
+
+    val speedDialShowMixes: StateFlow<Boolean>
+        get() = MutableStateFlow(true)
+
+    fun setSpeedDialShowMixes(value: Boolean) {}
+
+    val speedDialShowArtists: StateFlow<Boolean>
+        get() = MutableStateFlow(false)
+
+    fun setSpeedDialShowArtists(value: Boolean) {}
+
+    val speedDialShowChordWave: StateFlow<Boolean>
+        get() = MutableStateFlow(true)
+
+    fun setSpeedDialShowChordWave(value: Boolean) {}
+
+    val hiddenSpeedDialIds: StateFlow<Set<String>>
+        get() = MutableStateFlow(emptySet())
+
+    fun hideFromSpeedDial(item: ShelfItem) {}
+
+    fun resetHiddenSpeedDial() {}
+
+    fun reorderPinnedSpeedDial(reordered: List<ShelfItem>) {}
+
+    val spotifyConnected: StateFlow<Boolean>
+        get() = MutableStateFlow(false)
+
+    /** Custom arrangement order for Home sections by feed shelf title or [HomeShelfSlot] token. */
+    val homeShelfOrder: StateFlow<List<String>>
+        get() = MutableStateFlow(emptyList())
+
+    /** Hidden Home sections by feed shelf title or [HomeShelfSlot] token. */
+    val hiddenHomeShelves: StateFlow<Set<String>>
+        get() = MutableStateFlow(emptySet())
+
+    /** Whether the ChordPlay Melody entry card is shown on Home. */
+    val homeMelodyVisible: StateFlow<Boolean>
+        get() = MutableStateFlow(true)
+
+    /** Whether the Replay entry card is shown on Home. */
+    val homeReplayVisible: StateFlow<Boolean>
+        get() = MutableStateFlow(true)
+
+    /** Hides music video shelves and cards from Home. */
+    val hideHomeVideos: StateFlow<Boolean>
+        get() = MutableStateFlow(false)
+
+    /** Displays music video cards as 1:1 squares rather than 16:9 thumbnails. */
+    val squareVideoThumbnails: StateFlow<Boolean>
+        get() = MutableStateFlow(false)
+
+    val reduceDynamicBlur: StateFlow<Boolean>
+        get() = MutableStateFlow(false)
+
+    val reduceAnimation: StateFlow<Boolean>
+        get() = MutableStateFlow(false)
+
+    val disableInfiniteLoops: StateFlow<Boolean>
+        get() = reduceAnimation
+
+    val idleAnimationFrameMs: StateFlow<Long>
+        get() = MutableStateFlow(0L)
 
     /** Video ids of the tracks already downloaded, for the mark on their rows. */
     @Composable
@@ -79,6 +184,9 @@ object AppUi {
 
     val host: AppUiHost
         get() = checkNotNull(installed) { "AppUi.install was not called" }
+
+    val hostOrNull: AppUiHost?
+        get() = installed
 }
 
 /**
@@ -89,3 +197,9 @@ object AppUi {
  * refresh nobody asked for — so the desktop switches it off.
  */
 val LocalPullToRefreshEnabled = staticCompositionLocalOf { true }
+
+/**
+ * Whether the app is connected to Android Auto, Automotive OS, or in In-Car display mode.
+ */
+val LocalCarConnected = staticCompositionLocalOf { false }
+

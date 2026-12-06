@@ -1,3 +1,14 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.components
 
 import com.music.bitchord.ui.LocalPullToRefreshEnabled
@@ -22,9 +33,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.PlaylistRemove
+import com.music.bitchord.ui.icons.BitChordIcons
 import com.music.bitchord.data.settings.SongSwipeAction
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -83,6 +93,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.music.bitchord.ui.player.LiveBadge
 import coil3.compose.AsyncImage
 import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.Song
@@ -147,7 +158,7 @@ val FLOATING_BAR_MAX_WIDTH = 440.dp
  * Sized so a phone-width row shows two cards whole with the edge of a third
  * showing: enough to say the row scrolls without a card being half a card.
  */
-val SHELF_CARD_WIDTH = 150.dp
+val SHELF_CARD_WIDTH = 164.dp
 
 /** Share of the row a lead-shelf card takes, so the next one peeks in past it. */
 private const val HERO_CARD_FRACTION = 0.70f
@@ -327,13 +338,17 @@ fun SongRow(
     selected: Boolean = false,
     showSourceQuality: Boolean = false,
     badge: (@Composable () -> Unit)? = null,
+    leftSwipeAction: SongSwipeAction? = null,
+    episodePlayedPercent: Int = 0,
+    episodeRemainingText: String? = null,
 ) {
     val haptics = rememberHaptics()
     val swipeStateHolder = remember { mutableStateOf<SwipeToDismissBoxState?>(null) }
     var boxWidth by remember { mutableFloatStateOf(0f) }
 
     val rightAction by AppUi.host.songSwipeRightAction.collectAsStateWithLifecycle()
-    val leftAction by AppUi.host.songSwipeLeftAction.collectAsStateWithLifecycle()
+    val configuredLeftAction by AppUi.host.songSwipeLeftAction.collectAsStateWithLifecycle()
+    val leftAction = leftSwipeAction ?: configuredLeftAction
 
     val currentOnSwipeToQueue by rememberUpdatedState(onSwipeToQueue)
     val currentOnSwipeRight by rememberUpdatedState(onSwipeRight)
@@ -384,6 +399,8 @@ fun SongRow(
             selected = selected,
             showSourceQuality = showSourceQuality,
             badge = badge,
+            episodePlayedPercent = episodePlayedPercent,
+            episodeRemainingText = episodeRemainingText,
         )
         return
     }
@@ -441,6 +458,8 @@ fun SongRow(
             selected = selected,
             showSourceQuality = showSourceQuality,
             badge = badge,
+            episodePlayedPercent = episodePlayedPercent,
+            episodeRemainingText = episodeRemainingText,
         )
     }
 }
@@ -484,13 +503,13 @@ private fun SwipeActionLabel(action: SongSwipeAction) {
         return
     }
     val icon = when (action) {
-        SongSwipeAction.PLAY_NEXT -> Icons.Rounded.PlaylistPlay
-        SongSwipeAction.ADD_TO_QUEUE -> Icons.Rounded.PlaylistAdd
+        SongSwipeAction.PLAY_NEXT -> BitChordIcons.PlayNext
+        SongSwipeAction.ADD_TO_QUEUE -> BitChordIcons.AddToQueue
         SongSwipeAction.TOGGLE_LIKE -> Icons.Rounded.Favorite
         SongSwipeAction.DOWNLOAD -> Icons.Rounded.Download
         SongSwipeAction.REMOVE_FROM_PLAYLIST -> Icons.Rounded.PlaylistRemove
         SongSwipeAction.OPEN_MENU -> Icons.Rounded.MoreVert
-        SongSwipeAction.NONE -> Icons.Rounded.PlaylistAdd
+        SongSwipeAction.NONE -> BitChordIcons.PlaylistAdd
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
@@ -526,6 +545,8 @@ private fun SongRowContent(
     selected: Boolean = false,
     showSourceQuality: Boolean = false,
     badge: (@Composable () -> Unit)? = null,
+    episodePlayedPercent: Int = 0,
+    episodeRemainingText: String? = null,
 ) {
     val titleColor by animateColorAsState(
         targetValue = if (isCurrent) activeTint else MaterialTheme.colorScheme.onBackground,
@@ -576,18 +597,45 @@ private fun SongRowContent(
                 }
             }
         } else {
-            Box(Modifier.size(52.dp)) {
+            Box(
+                Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            ) {
                 AsyncImage(
                     model = com.music.bitchord.ui.player.rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX),
                     contentDescription = null,
                     modifier = Modifier
                         .matchParentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .thumbnailBorder(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 )
+                if (song.isLive) {
+                    LiveBadge(
+                        compact = true,
+                        showSoundwaves = false,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(2.dp),
+                    )
+                }
                 if (searchPlayingStyle && isCurrent && isPlaying) {
                     SearchPlayingBars(Modifier.align(Alignment.Center))
+                }
+                if (episodePlayedPercent > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Color.Black.copy(alpha = 0.52f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((episodePlayedPercent / 100f).coerceIn(0.02f, 1f))
+                                .height(3.dp)
+                                .background(activeTint),
+                        )
+                    }
                 }
             }
         }
@@ -602,9 +650,12 @@ private fun SongRowContent(
                 color = titleColor,
             )
             Spacer(Modifier.height(2.dp))
+            val episodeCompleted = episodePlayedPercent >= 95
             val subtitle = listOfNotNull(
                 song.artist.takeIf { it.isNotBlank() },
                 song.downloadFormat,
+                episodeRemainingText?.takeIf { !episodeCompleted && episodePlayedPercent > 0 },
+                "Played".takeIf { episodeCompleted },
             ).joinToString(" · ")
             val quality = if (showSourceQuality) song.sourceQualityBadge() else null
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -613,6 +664,16 @@ private fun SongRowContent(
                         quality = quality,
                         color = subtitleColor,
                         style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (episodeCompleted) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Played",
+                        tint = activeTint,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(13.dp),
                     )
                 }
                 Text(
@@ -689,8 +750,11 @@ fun RowMoreButton(
 ) {
     Box(
         modifier = modifier
+            .leftOutOfHeldPicture()
+            .hangIntoGutter(ROW_MORE_OUTSET)
             .padding(end = 6.dp)
             .size(36.dp)
+            .menuAnchor()
             .clip(CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -723,23 +787,30 @@ val PlayingAccent = Color(0xFFFB4A62)
 
 @Composable
 fun SearchPlayingBars(modifier: Modifier = Modifier) {
-    val heights = listOf(0.38f, 0.78f, 0.52f).mapIndexed { index, minimum ->
-        val transition = rememberInfiniteTransition(label = "search playing bar $index")
-        val height by transition.animateFloat(
-            initialValue = minimum,
-            targetValue = 1f - (index * 0.12f),
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 520 + index * 130
-                    minimum at 0
-                    1f at (260 + index * 50)
-                    minimum at durationMillis
-                },
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "search bar height $index",
-        )
-        height
+    val reduceAnimation by AppUi.host.reduceAnimation.collectAsStateWithLifecycle()
+    val disableInfiniteLoops by AppUi.host.disableInfiniteLoops.collectAsStateWithLifecycle()
+    val staticHeights = remember { listOf(0.45f, 0.85f, 0.62f) }
+    val heights = if (reduceAnimation || disableInfiniteLoops) {
+        staticHeights
+    } else {
+        listOf(0.38f, 0.78f, 0.52f).mapIndexed { index, minimum ->
+            val transition = rememberInfiniteTransition(label = "search playing bar $index")
+            val height by transition.animateFloat(
+                initialValue = minimum,
+                targetValue = 1f - (index * 0.12f),
+                animationSpec = infiniteRepeatable(
+                    animation = keyframes {
+                        durationMillis = 520 + index * 130
+                        minimum at 0
+                        1f at (260 + index * 50)
+                        minimum at durationMillis
+                    },
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "search bar height $index",
+            )
+            height
+        }
     }
     // The plate is a fixed square so only the bars move, never the box around them.
     Box(

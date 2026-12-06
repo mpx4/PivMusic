@@ -1,3 +1,14 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.theme
 
 import android.app.Activity
@@ -21,7 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.R
 import com.music.bitchord.data.settings.AppDesignStyle
 import com.music.bitchord.data.settings.AppSettings
-import com.music.bitchord.data.settings.PivMusicPalette
+import com.music.bitchord.data.settings.ChordPlayPalette
 
 // Apple Music's signature red. No longer the primary accent, but kept for the
 // spots (Replay's rank badge) that want that specific red regardless of theme.
@@ -63,6 +74,29 @@ val SFProDisplay = FontFamily(
     Font(R.font.sf_pro_display_bold, FontWeight.W700),
     Font(R.font.sf_pro_display_heavy, FontWeight.W800),
 )
+
+val PoppinsFontFamily = FontFamily(
+    Font(R.font.poppins_regular, FontWeight.W400),
+    Font(R.font.poppins_medium, FontWeight.W500),
+    Font(R.font.poppins_semibold, FontWeight.W600),
+    Font(R.font.poppins_bold, FontWeight.W700),
+    Font(R.font.poppins_extrabold, FontWeight.W800),
+)
+
+val ParkinsansFontFamily = FontFamily(
+    Font(R.font.parkinsans_medium, FontWeight.W400),
+    Font(R.font.parkinsans_medium, FontWeight.W500),
+    Font(R.font.parkinsans_semibold, FontWeight.W600),
+    Font(R.font.parkinsans_bold, FontWeight.W700),
+    Font(R.font.parkinsans_extrabold, FontWeight.W800),
+)
+
+fun fontFamilyFor(choice: com.music.bitchord.data.settings.AppFontChoice): FontFamily = when (choice) {
+    com.music.bitchord.data.settings.AppFontChoice.APPLE_SF_PRO -> SFProDisplay
+    com.music.bitchord.data.settings.AppFontChoice.POPPINS -> PoppinsFontFamily
+    com.music.bitchord.data.settings.AppFontChoice.PARKINSANS -> ParkinsansFontFamily
+    com.music.bitchord.data.settings.AppFontChoice.SYSTEM_DEFAULT -> FontFamily.Default
+}
 
 // Heavy, tight typography — the backbone of the Apple Music look.
 val BitChordTypography = Typography(
@@ -115,28 +149,22 @@ fun BitChordClassicTheme(
 /**
  * Global Theme Wrapper.
  * Dispatches to [BitChordClassicTheme] when [AppDesignStyle.CLASSIC_BITCHORD] is selected,
- * or [PivMusicTheme] with the curated [PivMusicPalette] when [AppDesignStyle.CHORDPLAY] is selected.
+ * or [ChordPlayTheme] with the curated [ChordPlayPalette] when [AppDesignStyle.CHORDPLAY] is selected.
  */
 @Composable
 fun BitChordTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val designStyle by AppSettings.appDesignStyle.collectAsStateWithLifecycle()
     val palette by AppSettings.colorPalette.collectAsStateWithLifecycle()
-
-    if (designStyle == AppDesignStyle.CLASSIC_BITCHORD) {
-        BitChordClassicTheme(darkTheme = darkTheme, content = content)
-    } else {
-        PivMusicTheme(darkTheme = darkTheme, palette = palette, content = content)
-    }
+    ChordPlayTheme(darkTheme = darkTheme, palette = palette, content = content)
 }
 
 /**
- * Direct reference to the PivMusic theme engine wrapper.
+ * Direct reference to the ChordPlay theme engine wrapper.
  */
 @Composable
-fun PivMusicAppTheme(
+fun ChordPlayAppTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) = BitChordTheme(darkTheme = darkTheme, content = content)

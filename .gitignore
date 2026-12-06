@@ -31,11 +31,11 @@ captures/
 .DS_Store
 Thumbs.db
 
-# Release signing — never commit the key or its passwords
+# Release signing — never commit any key or passwords
 keystore.properties
 *.jks
+*.p12
 *.keystore
-!app/keystore/chordplay.keystore
 
 # Project scratch / debug artifacts
 brain/
@@ -46,6 +46,10 @@ brain/
 # AI agent configuration
 AGENTS.md
 /output/
+/graphify-out/
+.graphifyignore
+__pycache__/
+*.pyc
 
 Inspiration/
 
@@ -54,3 +58,9 @@ Inspiration/
 version/Android/*.apk
 version/Android/**/*.apk
 app/version/*.apk
+version/Desktop/*.exe
+version/Desktop/*.msi
+version/Desktop/*.zip
+*.exe
+*.msi
+*.zip

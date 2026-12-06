@@ -1,16 +1,34 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.player
 
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import com.music.bitchord.data.model.ArtistCredit
 import com.music.bitchord.data.model.CreditSegment
 import com.music.bitchord.data.model.creditSegments
+import com.music.bitchord.ui.components.OdometerText
 import com.music.bitchord.sharedui.resources.*
 
 import org.jetbrains.compose.resources.DrawableResource
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedContent
@@ -19,6 +37,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -34,6 +53,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -43,7 +63,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.draw.alpha
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,12 +87,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -110,8 +135,11 @@ import com.music.bitchord.data.listentogether.PartyMember
 import com.music.bitchord.data.settings.TrackAnalysisState
 import com.music.bitchord.data.settings.AudioQuality
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.ui.components.optimizedHazeEffect
+import dev.chrisbanes.haze.materials.HazeMaterials
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -157,18 +185,22 @@ internal fun PlaybackOriginCaption(
     textAlign: TextAlign,
     /** Inside the touch target, so it widens what a finger can hit. */
     contentPadding: PaddingValues,
+    textColor: Color = Color.White,
     modifier: Modifier = Modifier,
 ) {
+    val isLight = (textColor.red * 0.299f + textColor.green * 0.587f + textColor.blue * 0.114f) > 0.5f
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall.copy(
-            shadow = Shadow(
-                color = Color.Black.copy(alpha = 0.55f),
-                offset = Offset(0f, 1f),
-                blurRadius = 4f,
-            ),
+            shadow = if (isLight) {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    offset = Offset(0f, 1f),
+                    blurRadius = 4f,
+                )
+            } else null,
         ),
-        color = Color.White,
+        color = textColor,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         textAlign = textAlign,
@@ -208,8 +240,9 @@ internal fun PlayerScrubber(
     // canvas needs.
     val mixBlend = PlayerSettings.smartMixBlend.collectAsStateWithLifecycle()
     val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val disableInfiniteLoops by PlayerSettings.disableInfiniteLoops.collectAsStateWithLifecycle()
     // One clock for the bar and the "Mixing" label, so they breathe on the same beat.
-    val mixPulse = rememberMixPulse({ mixBlend.value }, enabled = !reduceAnimation)
+    val mixPulse = rememberMixPulse({ mixBlend.value }, enabled = !reduceAnimation && !disableInfiniteLoops)
     Column(Modifier.fillMaxWidth()) {
         ThinSlider(
             value = shown,
@@ -243,13 +276,13 @@ internal fun PlayerScrubber(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = formatTime((shown * durationMs).toLong()),
+                OdometerText(
+                    value = formatTime((shown * durationMs).toLong()),
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.55f),
                 )
-                Text(
-                    text = "-" + formatTime(durationMs - (shown * durationMs).toLong()),
+                OdometerText(
+                    value = "-" + formatTime(durationMs - (shown * durationMs).toLong()),
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.55f),
                 )
@@ -533,12 +566,63 @@ internal fun VolumeRow(
 }
 
 /**
+ * Coupled 3-node elastic physics environment across `[0=Lyrics, 1=Center Pill, 2=Queue]`.
+ *
+ * Matches [TransportFieldState]'s wave propagation so pressing or tapping Lyrics,
+ * Queue, or any segment of the center capsule organically pulls, pushes, tilts, and
+ * illuminates its neighbors.
+ */
+internal class ActionRowFieldState(
+    private val scope: CoroutineScope,
+    private val reduceAnimation: () -> Boolean,
+) {
+    val impulse = Array(3) { Animatable(0f) }
+    val pushSign = FloatArray(3)
+
+    fun triggerWave(origin: Int, strength: Float = 1f, directionalSign: Float = 0f) {
+        if (reduceAnimation()) return
+        for (i in 0 until 3) {
+            val dist = kotlin.math.abs(i - origin)
+            val weight = when (dist) {
+                0 -> 1.0f
+                1 -> 0.74f
+                else -> 0.40f
+            } * strength
+            pushSign[i] = when {
+                i == origin -> directionalSign
+                directionalSign != 0f -> directionalSign
+                i < origin -> -1f
+                else -> 1f
+            }
+            scope.launch {
+                if (dist > 0) delay(dist * 26L)
+                impulse[i].stop()
+                impulse[i].snapTo(0f)
+                impulse[i].animateTo(
+                    targetValue = weight,
+                    animationSpec = tween(
+                        durationMillis = 52,
+                        easing = CubicBezierEasing(0.2f, 0f, 0f, 1f),
+                    ),
+                )
+                impulse[i].animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = 0.66f,
+                        stiffness = 580f,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/**
  * Lyrics, the capsule, and the queue — the row both layouts end on.
  *
- * Lyrics and queue are the two things that are true of the player in every
- * state, so they are simply always here. Only the capsule between them swaps:
- * output and party normally, the three playback modes while the queue is up,
- * since that is when they are what you are about to reach for.
+ * All three controls participate in a coupled elastic environment (`[0=Lyrics, 1=Pill, 2=Queue]`)
+ * with borderless frosted glass droplets for Lyrics and Queue that mirror the WavePlay transport
+ * droplets, plus reactive hold gravity and spring impulses across neighbors.
  */
 @Composable
 internal fun PlayerActionRow(
@@ -557,106 +641,549 @@ internal fun PlayerActionRow(
     onListenTogether: () -> Unit,
     /** Opens [ListenTogetherMembersSheet] rather than settings directly. */
     onOpenListenTogetherMembers: () -> Unit,
+    song: com.music.bitchord.data.model.Song? = null,
+    isLoading: Boolean = false,
+    isModernOrVinyl: Boolean = false,
+    onOpenPipeline: (() -> Unit)? = null,
+    palette: MeshPalette? = null,
+    animSpeed: Float = 1.0f,
+    elasticOverride: com.music.bitchord.data.settings.PlayerElasticConfig? = null,
 ) {
+    val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val persistedElastic by PlayerSettings.playerElasticConfig.collectAsStateWithLifecycle()
+    val elastic = elasticOverride ?: persistedElastic
+    val scope = rememberCoroutineScope()
+    val field = remember(scope) { ActionRowFieldState(scope) { reduceAnimation || !elastic.enabled } }
+    val motionScale = if (reduceAnimation || !elastic.enabled) 0f else 1f
+    val crossScale = if (motionScale > 0f && elastic.playPillInteraction) 1f else 0f
+    val sLyrics = motionScale * (if (elastic.lyrics) 1f else 0f)
+    val sPill = motionScale * (if (elastic.qualityPill) 1f else 0f)
+    val sQueue = motionScale * (if (elastic.queue) 1f else 0f)
+
+    val lyricsInteraction = remember { MutableInteractionSource() }
+    val isLyricsPressed by lyricsInteraction.collectIsPressedAsState()
+
+    val pillLeftInteraction = remember { MutableInteractionSource() }
+    val isPillLeftPressed by pillLeftInteraction.collectIsPressedAsState()
+
+    val pillMidInteraction = remember { MutableInteractionSource() }
+    val isPillMidPressed by pillMidInteraction.collectIsPressedAsState()
+
+    val pillRightInteraction = remember { MutableInteractionSource() }
+    val isPillRightPressed by pillRightInteraction.collectIsPressedAsState()
+
+    val queueInteraction = remember { MutableInteractionSource() }
+    val isQueuePressed by queueInteraction.collectIsPressedAsState()
+
+    val holdSpring = spring<Float>(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium)
+    val deckCoupling = LocalDeckPhysicsCoupling.current
+
+    val anyPillPressed = isPillLeftPressed || isPillMidPressed || isPillRightPressed
+    LaunchedEffect(
+        deckCoupling,
+        isLyricsPressed,
+        anyPillPressed,
+        isQueuePressed,
+        crossScale,
+        sLyrics,
+        sPill,
+        sQueue,
+    ) {
+        deckCoupling?.let {
+            it.isLyricsPressed = isLyricsPressed && crossScale > 0f && sLyrics > 0f
+            it.isBottomPillPressed = anyPillPressed && crossScale > 0f && sPill > 0f
+            it.isQueuePressed = isQueuePressed && crossScale > 0f && sQueue > 0f
+        }
+    }
+    DisposableEffect(deckCoupling) {
+        onDispose {
+            deckCoupling?.let {
+                it.isLyricsPressed = false
+                it.isBottomPillPressed = false
+                it.isQueuePressed = false
+            }
+        }
+    }
+
+    val prevOrbHold by animateFloatAsState(
+        targetValue = if (deckCoupling?.isPrevPressed == true && crossScale > 0f) 1f else 0f,
+        animationSpec = holdSpring,
+        label = "PrevOrbHoldCoupling",
+    )
+    val playOrbHold by animateFloatAsState(
+        targetValue = if (deckCoupling?.isPlayPressed == true && crossScale > 0f) 1f else 0f,
+        animationSpec = holdSpring,
+        label = "PlayOrbHoldCoupling",
+    )
+    val nextOrbHold by animateFloatAsState(
+        targetValue = if (deckCoupling?.isNextPressed == true && crossScale > 0f) 1f else 0f,
+        animationSpec = holdSpring,
+        label = "NextOrbHoldCoupling",
+    )
+    val upperWave = (deckCoupling?.upperImpulse?.value ?: 0f) * crossScale
+    val upperOrigin = deckCoupling?.upperOrigin ?: 2
+    val upperDir = deckCoupling?.upperDirection ?: 0f
+    val playWave = if (upperOrigin == 2) upperWave else 0f
+    val prevWave = if (upperOrigin == 1) upperWave else 0f
+    val nextWave = if (upperOrigin == 3) upperWave else 0f
+
+    val holdLyrics by animateFloatAsState(if (isLyricsPressed && sLyrics > 0f) 1f else 0f, holdSpring, label = "HoldLyrics")
+    val holdPill by animateFloatAsState(if (anyPillPressed && sPill > 0f) 1f else 0f, holdSpring, label = "HoldBottomPill")
+    val holdQueue by animateFloatAsState(if (isQueuePressed && sQueue > 0f) 1f else 0f, holdSpring, label = "HoldQueue")
+
+    // Expressive micro-motions for Lyrics (quote tilt) & Queue (list bounce) — crisp snappy settle
+    val lyricsTiltAnim = remember { Animatable(0f) }
+    val lyricsSquishAnim = remember { Animatable(1f) }
+    val queueLiftAnim = remember { Animatable(0f) }
+    val queueTiltAnim = remember { Animatable(0f) }
+
+    val triggerLyricsGlyphMotion: () -> Unit = {
+        if (sLyrics > 0f) {
+            scope.launch {
+                lyricsTiltAnim.stop()
+                lyricsTiltAnim.snapTo(0f)
+                lyricsTiltAnim.animateTo(-12f, tween(60, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+                lyricsTiltAnim.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 560f))
+            }
+            scope.launch {
+                lyricsSquishAnim.stop()
+                lyricsSquishAnim.snapTo(1f)
+                lyricsSquishAnim.animateTo(0.80f, tween(60, easing = CubicBezierEasing(0.4f, 0f, 1f, 1f)))
+                lyricsSquishAnim.animateTo(1f, spring(dampingRatio = 0.64f, stiffness = 540f))
+            }
+        }
+    }
+
+    val triggerQueueGlyphMotion: () -> Unit = {
+        if (sQueue > 0f) {
+            scope.launch {
+                queueTiltAnim.stop()
+                queueTiltAnim.snapTo(0f)
+                queueTiltAnim.animateTo(10f, tween(60, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+                queueTiltAnim.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 560f))
+            }
+            scope.launch {
+                queueLiftAnim.stop()
+                queueLiftAnim.snapTo(0f)
+                queueLiftAnim.animateTo(-3.2f, tween(60, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+                queueLiftAnim.animateTo(0f, spring(dampingRatio = 0.64f, stiffness = 540f))
+            }
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // Sized for the wider of the two capsules — the three-up one — in both
-        // states. Computed for whichever was on screen it would change as they
-        // swap, and the lyrics and queue glyphs would slide with it.
-        val widestRow = BOTTOM_ACTION_SIZE * 2 + pillWidth(3)
+        val widestCenter = maxOf(pillWidth(3), PIPELINE_PILL_WIDTH)
+        val widestRow = BOTTOM_TOUCH_SIZE * 2 + widestCenter
         val edgeInset = ((maxWidth - widestRow) / 4).coerceAtLeast(0.dp)
+        val liftedAccents = palette?.let { rememberLiftedArtworkAccents(it) }
+        val primaryAccent = liftedAccents?.primary ?: Color(0xFFFF6D5A)
+        val secondaryAccent = liftedAccents?.highlight ?: primaryAccent
+        val queueIcon = playerQueueIcon(
+            repeatMode = repeatMode,
+            shuffleEnabled = shuffleEnabled,
+            autoplayEnabled = autoplayEnabled,
+        )
+
+        val w0 = field.impulse[0].value
+        val w1 = field.impulse[1].value
+        val w2 = field.impulse[2].value
+
+        val lyricsShiftDp = ((if (field.pushSign[0] < 0f) -3.8f * w0 else 2.6f * w0) +
+            (1.4f * holdLyrics) - (2.4f * holdPill) + (0.8f * holdQueue) -
+            (1.4f * playWave) - (1.8f * prevWave) + (0.7f * nextWave) +
+            (0.9f * playOrbHold) + (0.9f * prevOrbHold)) * sLyrics
+        val lyricsShiftYDp = (1.6f * playWave + 1.1f * prevWave + 0.5f * nextWave -
+            0.8f * playOrbHold - 0.7f * prevOrbHold) * sLyrics
+        val lyricsScaleX = if (isLyricsPressed && sLyrics > 0f) {
+            0.87f
+        } else {
+            1f + (0.11f * w0 + 0.035f * playWave + 0.04f * prevWave) * sLyrics
+        }
+        val lyricsScaleY = if (isLyricsPressed && sLyrics > 0f) {
+            0.87f
+        } else {
+            1f + (-0.08f * w0 - 0.030f * playWave - 0.03f * prevWave) * sLyrics
+        }
+        val lyricsRotZ = (field.pushSign[0] * 3.8f * w0 - 2.4f * playWave - 2.2f * prevWave) * sLyrics
+
+        val pillShiftDp = ((field.pushSign[1] * 3.2f * w1) -
+            (2.2f * holdLyrics) + (2.2f * holdQueue) -
+            (0.9f * isPillLeftPressed.compareTo(false)) +
+            (0.9f * isPillRightPressed.compareTo(false)) -
+            (1.6f * prevOrbHold) + (1.6f * nextOrbHold) +
+            (upperDir * 2.2f * (prevWave + nextWave))) * sPill
+        val pillShiftYDp = (-2.6f * playOrbHold - 1.5f * prevOrbHold - 1.5f * nextOrbHold +
+            4.0f * playWave + 2.6f * (prevWave + nextWave)) * sPill
+        val pillScaleX = if (anyPillPressed && sPill > 0f) {
+            0.965f
+        } else {
+            1f + (0.040f * w1 + 0.055f * playWave + 0.032f * (prevWave + nextWave) -
+                0.022f * playOrbHold - 0.012f * (prevOrbHold + nextOrbHold)) * sPill
+        }
+        val pillScaleY = if (anyPillPressed && sPill > 0f) {
+            0.965f
+        } else {
+            1f + (-0.024f * w1 - 0.085f * playWave - 0.050f * (prevWave + nextWave) +
+                0.044f * playOrbHold + 0.024f * (prevOrbHold + nextOrbHold)) * sPill
+        }
+        val pillRotZ = (field.pushSign[1] * 1.2f * w1 +
+            (-1.0f * holdLyrics + 1.0f * holdQueue) +
+            (-1.1f * prevOrbHold + 1.1f * nextOrbHold) +
+            (upperDir * 1.5f * (prevWave + nextWave))) * sPill
+        val pillFocalBias = ((-holdLyrics + holdQueue -
+            0.55f * prevOrbHold + 0.55f * nextOrbHold +
+            (upperDir * 0.65f * (prevWave + nextWave)) +
+            if (field.pushSign[1] != 0f) field.pushSign[1] * 0.65f * w1 else 0f) * sPill)
+            .coerceIn(-1f, 1f)
+        val pillGlowBoost = ((w1 + 0.85f * playWave + 0.65f * (prevWave + nextWave) +
+            0.55f * playOrbHold + 0.40f * (prevOrbHold + nextOrbHold)) * sPill).coerceIn(0f, 1.35f)
+
+        val queueShiftDp = ((if (field.pushSign[2] > 0f) 3.8f * w2 else -2.6f * w2) -
+            (0.8f * holdLyrics) + (2.4f * holdPill) - (1.4f * holdQueue) +
+            (1.4f * playWave) + (1.8f * nextWave) - (0.7f * prevWave) -
+            (0.9f * playOrbHold) - (0.9f * nextOrbHold)) * sQueue
+        val queueShiftYDp = (1.6f * playWave + 1.1f * nextWave + 0.5f * prevWave -
+            0.8f * playOrbHold - 0.7f * nextOrbHold) * sQueue
+        val queueScaleX = if (isQueuePressed && sQueue > 0f) {
+            0.87f
+        } else {
+            1f + (0.11f * w2 + 0.035f * playWave + 0.04f * nextWave) * sQueue
+        }
+        val queueScaleY = if (isQueuePressed && sQueue > 0f) {
+            0.87f
+        } else {
+            1f + (-0.08f * w2 - 0.030f * playWave - 0.03f * nextWave) * sQueue
+        }
+        val queueRotZ = (field.pushSign[2] * 3.8f * w2 + 2.4f * playWave + 2.2f * nextWave) * sQueue
+
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = edgeInset),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BottomGlyph(
-                icon = BitChordIcons.LyricsQuote,
+                icon = BitChordIcons.LyricsQuoteMarks,
                 contentDescription = stringResource(if (lyricsOpen) Res.string.close_lyrics else Res.string.open_lyrics),
-                // Lyrics and the queue are two things to show in one place, so
-                // opening either closes the other; lit to say which is up.
-                onClick = onToggleLyrics,
-                onLongClick = onLyricsOffset,
-                highlighted = lyricsOpen,
-            )
-            AnimatedContent(
-                targetState = queueOpen,
-                transitionSpec = {
-                    (fadeIn(tween(180, delayMillis = 140)) togetherWith fadeOut(tween(140)))
-                        // Unclipped: the capsule's own rounded ends are what
-                        // the eye follows through the width change, and the
-                        // default clip cuts them square while it happens.
-                        .using(SizeTransform(clip = false) { _, _ -> tween(220) })
-                },
-                label = "playerBottomPill",
-            ) { showQueueModes ->
-                if (showQueueModes) {
-                    // Always three-up, unlike the output/party capsule — so it
-                    // always takes the narrower spacing. See
-                    // [PILL_SEGMENT_WIDTH_TRIPLE].
-                    Pill {
-                        PillSegment(
-                            icon = BitChordIcons.Shuffle,
-                            contentDescription = stringResource(
-                                if (shuffleEnabled) Res.string.shuffle_on else Res.string.shuffle_off,
-                            ),
-                            onClick = onToggleShuffle,
-                            highlighted = shuffleEnabled,
-                            haptic = if (shuffleEnabled) Haptic.ToggleOff else Haptic.ToggleOn,
-                            tapWindowMs = SHUFFLE_TAP_WINDOW_MS,
-                            width = PILL_SEGMENT_WIDTH_TRIPLE,
-                        )
-                        PillDivider()
-                        PillSegment(
-                            icon = if (repeatMode == RepeatModes.ONE) null else BitChordIcons.Repeat,
-                            label = if (repeatMode == RepeatModes.ONE) "1" else null,
-                            contentDescription = when (repeatMode) {
-                                RepeatModes.ONE -> stringResource(Res.string.repeat_one)
-                                RepeatModes.ALL -> stringResource(Res.string.repeat_all)
-                                else -> stringResource(Res.string.repeat_off)
-                            },
-                            onClick = onCycleRepeat,
-                            highlighted = repeatMode != RepeatModes.OFF,
-                            // Three states, so the buzz tracks the edges of the
-                            // cycle: leaving off rises, returning to off falls,
-                            // and the step between the two repeat modes is just
-                            // a selection.
-                            haptic = when (repeatMode) {
-                                RepeatModes.OFF -> Haptic.ToggleOn
-                                RepeatModes.ONE -> Haptic.ToggleOff
-                                else -> Haptic.Select
-                            },
-                            width = PILL_SEGMENT_WIDTH_TRIPLE,
-                        )
-                        PillDivider()
-                        PillSegment(
-                            icon = BitChordIcons.Infinity,
-                            contentDescription = stringResource(
-                                if (autoplayEnabled) Res.string.autoplay_on else Res.string.autoplay_off,
-                            ),
-                            onClick = onToggleAutoplay,
-                            highlighted = autoplayEnabled,
-                            haptic = if (autoplayEnabled) Haptic.ToggleOff else Haptic.ToggleOn,
-                            tapWindowMs = AUTOPLAY_TAP_WINDOW_MS,
-                            width = PILL_SEGMENT_WIDTH_TRIPLE,
-                        )
+                onClick = {
+                    triggerLyricsGlyphMotion()
+                    if (sLyrics > 0f) {
+                        field.triggerWave(origin = 0, strength = 1.0f, directionalSign = 1f)
+                        if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 0, strength = 1.0f)
                     }
-                } else {
-                    OutputPartyPill(
-                        onOutput = onOpenOutput,
-                        onParty = onListenTogether,
-                        onOpenMembers = onOpenListenTogetherMembers,
-                    )
+                    onToggleLyrics()
+                },
+                onLongClick = onLyricsOffset?.let { offsetAction ->
+                    {
+                        triggerLyricsGlyphMotion()
+                        if (sLyrics > 0f) {
+                            field.triggerWave(origin = 0, strength = 1.05f, directionalSign = 1f)
+                            if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 0, strength = 1.05f)
+                        }
+                        offsetAction()
+                    }
+                },
+                highlighted = lyricsOpen,
+                accentColor = primaryAccent,
+                secondaryAccent = secondaryAccent,
+                interactionSource = lyricsInteraction,
+                waveImpulse = maxOf(w0, playWave * 0.45f, prevWave * 0.45f) * sLyrics,
+                shiftDp = lyricsShiftDp,
+                shiftYDp = lyricsShiftYDp,
+                dropletScaleX = lyricsScaleX,
+                dropletScaleY = lyricsScaleY,
+                containerRotZ = lyricsRotZ,
+                glyphRotZ = if (sLyrics <= 0f) 0f else lyricsTiltAnim.value,
+                glyphScaleY = if (sLyrics <= 0f) 1f else lyricsSquishAnim.value,
+                reduceAnimation = sLyrics <= 0f,
+            )
+            val speed = animSpeed.coerceIn(0.5f, 2.0f)
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = pillShiftDp.dp.toPx()
+                        translationY = pillShiftYDp.dp.toPx()
+                        scaleX = pillScaleX
+                        scaleY = pillScaleY
+                        rotationZ = pillRotZ
+                        clip = false
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                AnimatedContent(
+                    targetState = queueOpen,
+                    transitionSpec = {
+                        (
+                            fadeIn(
+                                tween(
+                                    durationMillis = (200f / speed).roundToInt().coerceIn(50, 450),
+                                    delayMillis = (60f / speed).roundToInt().coerceIn(0, 150),
+                                ),
+                            ) togetherWith fadeOut(
+                                tween(
+                                    durationMillis = (140f / speed).roundToInt().coerceIn(35, 300),
+                                ),
+                            )
+                        ).using(
+                            SizeTransform(clip = false) { _, _ ->
+                                spring(
+                                    dampingRatio = 0.82f,
+                                    stiffness = Spring.StiffnessMediumLow * speed,
+                                )
+                            },
+                        )
+                    },
+                    label = "playerBottomPill",
+                ) { showQueueModes ->
+                    if (showQueueModes) {
+                        Pill(
+                            accentColor = primaryAccent,
+                            secondaryAccent = secondaryAccent,
+                        ) {
+                            PillSegment(
+                                icon = BitChordIcons.PlayerShuffle,
+                                contentDescription = stringResource(
+                                    if (shuffleEnabled) Res.string.shuffle_on else Res.string.shuffle_off,
+                                ),
+                                onClick = {
+                                    if (sPill > 0f) {
+                                        field.triggerWave(origin = 1, strength = 0.92f, directionalSign = -1f)
+                                        if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 1, strength = 0.95f)
+                                    }
+                                    onToggleShuffle()
+                                },
+                                highlighted = shuffleEnabled,
+                                haptic = if (shuffleEnabled) Haptic.ToggleOff else Haptic.ToggleOn,
+                                tapWindowMs = SHUFFLE_TAP_WINDOW_MS,
+                                width = PILL_SEGMENT_WIDTH_TRIPLE,
+                                accentColor = primaryAccent,
+                                secondaryAccent = secondaryAccent,
+                                interactionSource = pillLeftInteraction,
+                            )
+                            PillDivider()
+                            PillSegment(
+                                icon = if (repeatMode == RepeatModes.ONE) BitChordIcons.PlayerRepeatOne else BitChordIcons.PlayerRepeat,
+                                label = null,
+                                contentDescription = when (repeatMode) {
+                                    RepeatModes.ONE -> stringResource(Res.string.repeat_one)
+                                    RepeatModes.ALL -> stringResource(Res.string.repeat_all)
+                                    else -> stringResource(Res.string.repeat_off)
+                                },
+                                onClick = {
+                                    if (sPill > 0f) {
+                                        field.triggerWave(origin = 1, strength = 0.95f)
+                                        if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 1, strength = 0.95f)
+                                    }
+                                    onCycleRepeat()
+                                },
+                                highlighted = repeatMode != RepeatModes.OFF,
+                                haptic = when (repeatMode) {
+                                    RepeatModes.OFF -> Haptic.ToggleOn
+                                    RepeatModes.ONE -> Haptic.ToggleOff
+                                    else -> Haptic.Select
+                                },
+                                width = PILL_SEGMENT_WIDTH_TRIPLE,
+                                accentColor = primaryAccent,
+                                secondaryAccent = secondaryAccent,
+                                interactionSource = pillMidInteraction,
+                            )
+                            PillDivider()
+                            PillSegment(
+                                icon = BitChordIcons.Infinity,
+                                contentDescription = stringResource(
+                                    if (autoplayEnabled) Res.string.autoplay_on else Res.string.autoplay_off,
+                                ),
+                                onClick = {
+                                    if (sPill > 0f) {
+                                        field.triggerWave(origin = 1, strength = 0.92f, directionalSign = 1f)
+                                        if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 1, strength = 0.95f)
+                                    }
+                                    onToggleAutoplay()
+                                },
+                                highlighted = autoplayEnabled,
+                                haptic = if (autoplayEnabled) Haptic.ToggleOff else Haptic.ToggleOn,
+                                tapWindowMs = AUTOPLAY_TAP_WINDOW_MS,
+                                width = PILL_SEGMENT_WIDTH_TRIPLE,
+                                accentColor = primaryAccent,
+                                secondaryAccent = secondaryAccent,
+                                interactionSource = pillRightInteraction,
+                            )
+                        }
+                    } else {
+                        if (isModernOrVinyl && song != null && onOpenPipeline != null) {
+                            ChordPlayPipelineBottomPill(
+                                song = song,
+                                isLoading = isLoading,
+                                onOpenPipeline = {
+                                    if (sPill > 0f) {
+                                        field.triggerWave(origin = 1, strength = 0.9f, directionalSign = -1f)
+                                        if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 1, strength = 1.0f)
+                                    }
+                                    onOpenPipeline()
+                                },
+                                onOpenOutput = {
+                                    if (sPill > 0f) {
+                                        field.triggerWave(origin = 1, strength = 0.95f, directionalSign = 1f)
+                                        if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 1, strength = 1.0f)
+                                    }
+                                    onOpenOutput()
+                                },
+                                palette = palette ?: remember { MeshPalette(emptyList()) },
+                                leftInteractionSource = pillLeftInteraction,
+                                rightInteractionSource = pillRightInteraction,
+                                focalBias = pillFocalBias,
+                                highlightBoost = pillGlowBoost,
+                            )
+                        } else {
+                            OutputPartyPill(
+                                onOutput = {
+                                    if (sPill > 0f) {
+                                        field.triggerWave(origin = 1, strength = 0.9f, directionalSign = -1f)
+                                        if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 1, strength = 1.0f)
+                                    }
+                                    onOpenOutput()
+                                },
+                                onParty = {
+                                    if (sPill > 0f) {
+                                        field.triggerWave(origin = 1, strength = 0.9f, directionalSign = 1f)
+                                        if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 1, strength = 1.0f)
+                                    }
+                                    onListenTogether()
+                                },
+                                onOpenMembers = {
+                                    if (sPill > 0f) {
+                                        field.triggerWave(origin = 1, strength = 0.9f, directionalSign = 1f)
+                                        if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 1, strength = 1.0f)
+                                    }
+                                    onOpenListenTogetherMembers()
+                                },
+                                outputInteraction = pillLeftInteraction,
+                                partyInteraction = pillRightInteraction,
+                            )
+                        }
+                    }
                 }
             }
             BottomGlyph(
-                icon = BitChordIcons.Queue,
+                icon = queueIcon,
                 contentDescription = stringResource(Res.string.up_next),
-                onClick = onToggleQueue,
+                onClick = {
+                    triggerQueueGlyphMotion()
+                    if (sQueue > 0f) {
+                        field.triggerWave(origin = 2, strength = 1.0f, directionalSign = -1f)
+                        if (crossScale > 0f) deckCoupling?.triggerBottomAction(origin = 2, strength = 1.0f)
+                    }
+                    onToggleQueue()
+                },
                 highlighted = queueOpen,
                 haptic = if (queueOpen) Haptic.Tap else Haptic.Expand,
+                accentColor = primaryAccent,
+                secondaryAccent = secondaryAccent,
+                interactionSource = queueInteraction,
+                waveImpulse = maxOf(w2, playWave * 0.45f, nextWave * 0.45f) * sQueue,
+                shiftDp = queueShiftDp,
+                shiftYDp = queueShiftYDp,
+                dropletScaleX = queueScaleX,
+                dropletScaleY = queueScaleY,
+                containerRotZ = queueRotZ,
+                glyphRotZ = if (sQueue <= 0f) 0f else queueTiltAnim.value,
+                glyphOffsetYDp = if (sQueue <= 0f) 0f else queueLiftAnim.value,
+                reduceAnimation = sQueue <= 0f,
             )
         }
     }
+}
+
+/**
+ * Interactive settings preview combining [ChordPlayTransportDeck] and [PlayerActionRow]
+ * inside a shared [DeckPhysicsCoupling] scope so toggles can be tested live.
+ */
+@Composable
+fun ChordPlayInteractiveDeckPreview(
+    isPlaying: Boolean,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    shuffleEnabled: Boolean,
+    repeatMode: Int,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    palette: MeshPalette,
+    elasticConfig: com.music.bitchord.data.settings.PlayerElasticConfig,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val coupling = remember(scope) {
+        DeckPhysicsCoupling(scope) { reduceAnimation || !elasticConfig.enabled || !elasticConfig.playPillInteraction }
+    }
+    var lyricsOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var queueOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val previewSong = remember {
+        com.music.bitchord.data.model.Song(
+            videoId = "preview_track",
+            title = "Bairiya Re",
+            artist = "Gursheet Khanuja",
+            thumbnailUrl = null,
+        )
+    }
+    CompositionLocalProvider(LocalDeckPhysicsCoupling provides coupling) {
+        Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            ChordPlayTransportDeck(
+                isPlaying = isPlaying,
+                isLoading = false,
+                previousEnabled = true,
+                nextEnabled = true,
+                onPrevious = onPrevious,
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                shuffleEnabled = shuffleEnabled,
+                repeatMode = repeatMode,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+                palette = palette,
+                queueOpen = queueOpen,
+                elasticOverride = elasticConfig,
+            )
+            Spacer(Modifier.height(10.dp))
+            PlayerActionRow(
+                lyricsOpen = lyricsOpen,
+                queueOpen = queueOpen,
+                shuffleEnabled = shuffleEnabled,
+                repeatMode = repeatMode,
+                autoplayEnabled = true,
+                onToggleLyrics = { lyricsOpen = !lyricsOpen },
+                onToggleQueue = { queueOpen = !queueOpen },
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+                onToggleAutoplay = {},
+                onOpenOutput = {},
+                onListenTogether = {},
+                onOpenListenTogetherMembers = {},
+                song = previewSong,
+                isLoading = false,
+                isModernOrVinyl = true,
+                onOpenPipeline = {},
+                palette = palette,
+                elasticOverride = elasticConfig,
+            )
+        }
+    }
+}
+
+/**
+ * Picks the 3-dot + 3-line queue glyph carrying the highest-priority active
+ * mode badge (Repeat One > Repeat All > Shuffle > Autoplay > plain Queue).
+ */
+internal fun playerQueueIcon(
+    repeatMode: Int,
+    shuffleEnabled: Boolean,
+    autoplayEnabled: Boolean,
+): ImageVector = when {
+    repeatMode == RepeatModes.ONE -> BitChordIcons.PlayerQueueRepeatOne
+    repeatMode != RepeatModes.OFF -> BitChordIcons.PlayerQueueRepeat
+    shuffleEnabled -> BitChordIcons.PlayerQueueShuffle
+    autoplayEnabled -> BitChordIcons.PlayerQueueAutoplay
+    else -> BitChordIcons.Queue
 }
 
 /**
@@ -676,15 +1203,17 @@ internal fun CircleGlyph(
     haptic: Haptic = Haptic.Tap,
 ) {
     val haptics = rememberHaptics()
-    val discAlpha by animateFloatAsState(
-        targetValue = if (active) 0.34f else 0.18f,
-        label = "glyphDisc",
-    )
+    val primary = MaterialTheme.colorScheme.primary
+    val bgColor = if (active) primary.copy(alpha = 0.32f) else Color.Black.copy(alpha = 0.38f)
+    val borderColor = if (active) primary.copy(alpha = 0.75f) else primary.copy(alpha = 0.22f)
+    val iconTint = if (active) primary else Color.White.copy(alpha = 0.90f)
+
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(36.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = discAlpha))
+            .background(bgColor)
+            .border(width = 0.8.dp, color = borderColor, shape = CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -702,7 +1231,7 @@ internal fun CircleGlyph(
             Icon(
                 imageVector = glyph,
                 contentDescription = contentDescription,
-                tint = Color.White,
+                tint = iconTint,
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -767,6 +1296,8 @@ private val PLAYER_SKIP_TOUCH_SIZE = 53.dp
 private const val PLAYER_SKIP_HEIGHT_SCALE = 0.85f
 
 private val BOTTOM_ACTION_SIZE = 44.dp
+private val BOTTOM_TOUCH_SIZE = 48.dp
+private val BOTTOM_DROPLET_SIZE = 40.dp
 
 /**
  * One half of the output capsule — wider than it is tall, so the capsule reads
@@ -791,7 +1322,7 @@ private val PILL_SEGMENT_WIDTH_TRIPLE = 52.dp
  * drawn at the same nominal size the second reads as the bigger of the two.
  * These are the numbers at which they look like a matched pair.
  */
-private val PILL_HEADPHONES_SIZE = 23.dp
+private val PILL_EARBUDS_SIZE = 22.dp
 private val PILL_PARTY_SIZE = 22.dp
 
 /** What a segment's glyph is drawn at when it has no optical quirk to correct. */
@@ -812,13 +1343,68 @@ private fun pillWidth(segments: Int): Dp =
 @Composable
 private fun Pill(
     modifier: Modifier = Modifier,
+    accentColor: Color? = null,
+    secondaryAccent: Color? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val secondary = secondaryAccent ?: accentColor
+    val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val hazeState = LocalPlayerHazeState.current
+    val pillSheen = remember(accentColor, secondary) {
+        if (accentColor != null) {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.16f),
+                    accentColor.copy(alpha = 0.05f),
+                    Color.Transparent,
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.16f),
+                    Color.White.copy(alpha = 0.04f),
+                    Color.Transparent,
+                ),
+            )
+        }
+    }
+    val liquidGlassSurface = PlayerPlatform.host.playerControlGlassModifier(
+        shape = CircleShape,
+        accentColor = accentColor ?: secondary,
+        showBorder = false,
+    )
+    val hazeMod = if (!reduceDynamicBlur && hazeState != null) {
+        Modifier.optimizedHazeEffect(
+            state = hazeState,
+            style = HazeMaterials.ultraThin(),
+        )
+    } else {
+        Modifier
+    }
+    val surfaceModifier = if (liquidGlassSurface != null) {
+        Modifier
+            .clip(CircleShape)
+            .then(hazeMod)
+            .then(liquidGlassSurface)
+            .background(accentColor?.copy(alpha = 0.08f) ?: Color.White.copy(alpha = 0.05f))
+    } else {
+        Modifier
+            .clip(CircleShape)
+            .then(
+                if (!reduceDynamicBlur && hazeState != null) {
+                    hazeMod
+                } else {
+                    Modifier.background(Color.Black.copy(alpha = 0.28f))
+                },
+            )
+            .background(accentColor?.copy(alpha = 0.13f) ?: Color.White.copy(alpha = 0.09f))
+            .background(pillSheen)
+    }
     Row(
         modifier = modifier
             .height(BOTTOM_ACTION_SIZE)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.12f))
+            .then(surfaceModifier)
             .animateContentSize(
                 animationSpec = spring(
                     dampingRatio = 0.82f,
@@ -836,7 +1422,8 @@ private fun PillDivider() {
         Modifier
             .width(1.dp)
             .fillMaxHeight()
-            .background(Color.White.copy(alpha = 0.20f)),
+            .padding(vertical = 10.dp)
+            .background(Color.White.copy(alpha = 0.14f)),
     )
 }
 
@@ -858,14 +1445,17 @@ private fun OutputPartyPill(
     onParty: () -> Unit,
     /** Who's in it, before the settings page — see [ListenTogetherMembersSheet]. */
     onOpenMembers: () -> Unit,
+    outputInteraction: MutableInteractionSource = remember { MutableInteractionSource() },
+    partyInteraction: MutableInteractionSource = remember { MutableInteractionSource() },
 ) {
     val badge = rememberPartyBadge()
     Pill {
         PillSegment(
-            icon = Icons.Rounded.Headphones,
-            iconSize = PILL_HEADPHONES_SIZE,
+            icon = BitChordIcons.Earbuds,
+            iconSize = PILL_EARBUDS_SIZE,
             contentDescription = stringResource(Res.string.audio_output),
             onClick = onOutput,
+            interactionSource = outputInteraction,
         )
         PillDivider()
         PillSegment(
@@ -888,6 +1478,7 @@ private fun OutputPartyPill(
             onClick = if (badge.inParty) onOpenMembers else onParty,
             highlighted = badge.inParty,
             trailingLabel = badge.members.takeIf { badge.inParty }?.toString(),
+            interactionSource = partyInteraction,
         )
     }
 }
@@ -915,16 +1506,29 @@ private fun PillSegment(
     tapWindowMs: Long = 0L,
     /** Per-segment override — see [OutputPartyPill]'s three-up capsule. */
     width: Dp = PILL_SEGMENT_WIDTH,
+    accentColor: Color? = null,
+    secondaryAccent: Color? = null,
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
 ) {
     val haptics = rememberHaptics()
     val lastTap = remember { mutableLongStateOf(-tapWindowMs) }
+    val highlightState = rememberArtworkHighlightState(
+        highlighted = highlighted,
+        primaryAccent = accentColor,
+        secondaryAccent = secondaryAccent,
+    )
+    val tint = highlightState.tint
     Box(
         modifier = Modifier
             .width(width)
             .height(BOTTOM_ACTION_SIZE)
-            .background(if (highlighted) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+            .dualShadeHighlight(
+                highlightedFraction = highlightState.fraction,
+                style = highlightState.style,
+                circular = false,
+            )
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
                 enabled = !loading,
             ) {
@@ -938,7 +1542,6 @@ private fun PillSegment(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        val tint = Color.White.copy(alpha = if (highlighted) 1f else 0.75f)
         Crossfade(
             targetState = loading,
             animationSpec = tween(durationMillis = 200),
@@ -947,7 +1550,7 @@ private fun PillSegment(
             if (isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(17.dp),
-                    color = Color.White,
+                    color = tint,
                     strokeWidth = 2.dp,
                 )
             } else if (icon != null) {
@@ -1123,29 +1726,59 @@ private fun BottomGlyph(
     highlighted: Boolean = false,
     haptic: Haptic = Haptic.Tap,
     label: String? = null,
-    /**
-     * Shortest gap between taps that both reach [onClick]. A tap inside the
-     * window of the last one is dropped whole — haptic included, so a swallowed
-     * tap doesn't buzz as though something happened. The default lets every tap
-     * through: only the glyphs whose work is too heavy to repeat at finger speed
-     * ask for a window.
-     */
     tapWindowMs: Long = 0L,
+    accentColor: Color? = null,
+    secondaryAccent: Color? = null,
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    waveImpulse: Float = 0f,
+    shiftDp: Float = 0f,
+    shiftYDp: Float = 0f,
+    dropletScaleX: Float = 1f,
+    dropletScaleY: Float = 1f,
+    containerRotZ: Float = 0f,
+    glyphRotZ: Float = 0f,
+    glyphScaleY: Float = 1f,
+    glyphOffsetYDp: Float = 0f,
+    reduceAnimation: Boolean = false,
 ) {
     val haptics = rememberHaptics()
-    // Read only from the click handler, never during composition, so writing it
-    // costs no recomposition. Starts a full window in the past so the first tap
-    // is never the one that gets swallowed.
     val lastTap = remember { mutableLongStateOf(-tapWindowMs) }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressGlow by animateFloatAsState(
+        targetValue = if (isPressed) 1f else 0f,
+        animationSpec = tween(140),
+        label = "BottomGlyphPressGlow",
+    )
+    val highlightState = rememberArtworkHighlightState(
+        highlighted = highlighted,
+        primaryAccent = accentColor,
+        secondaryAccent = secondaryAccent,
+    )
+    val primaryGlow = accentColor ?: Color(0xFFFF6D5A)
+    val highGlow = secondaryAccent ?: primaryGlow
+    val activeGlow = highlightState.fraction
+    val effectiveWave = if (reduceAnimation) 0f else waveImpulse
+    val dropletGlow = (activeGlow + 0.28f * pressGlow + 0.35f * effectiveWave).coerceIn(0f, 1.15f)
+    val tint by animateColorAsState(
+        targetValue = when {
+            highlighted -> highlightState.style.activeIconTint
+            pressGlow > 0.25f -> Color.White.copy(alpha = 0.96f)
+            else -> Color.White.copy(alpha = 0.80f)
+        },
+        animationSpec = tween(200),
+        label = "BottomGlyphTint",
+    )
     Box(
         modifier = Modifier
-            .size(BOTTOM_ACTION_SIZE)
-            .clip(CircleShape)
-            .background(
-                if (highlighted) Color.White.copy(alpha = 0.20f) else Color.Transparent,
-            )
+            .size(BOTTOM_TOUCH_SIZE)
+            .graphicsLayer {
+                translationX = shiftDp.dp.toPx()
+                translationY = shiftYDp.dp.toPx()
+                rotationZ = containerRotZ
+                clip = false
+            }
             .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
                 onClick = {
                     val now = uptimeMillis()
@@ -1165,21 +1798,72 @@ private fun BottomGlyph(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        val tint = Color.White.copy(alpha = if (highlighted) 1f else 0.75f)
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(26.dp),
+        if (activeGlow > 0.02f || effectiveWave > 0.02f || pressGlow > 0.02f) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .graphicsLayer {
+                        val auraScale = 0.90f + 0.20f * activeGlow + 0.26f * effectiveWave + 0.14f * pressGlow
+                        scaleX = auraScale
+                        scaleY = auraScale
+                        alpha = (0.56f * activeGlow + 0.45f * effectiveWave + 0.34f * pressGlow).coerceIn(0f, 0.88f)
+                    }
+                    .background(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                primaryGlow.copy(alpha = 0.38f),
+                                highGlow.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            ),
+                        ),
+                        shape = CircleShape,
+                    ),
             )
-        } else if (label != null) {
-            Text(
-                text = label,
-                color = tint,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-            )
+        }
+
+        // Pure borderless translucent frosted glass droplet (40.dp inside 48.dp hit box)
+        val dropletIdleAlpha = 0.072f * (1f - activeGlow.coerceIn(0f, 1f))
+        Box(
+            modifier = Modifier
+                .size(BOTTOM_DROPLET_SIZE)
+                .graphicsLayer {
+                    scaleX = dropletScaleX
+                    scaleY = dropletScaleY
+                }
+                .clip(CircleShape)
+                .background(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = (dropletIdleAlpha + 0.23f * dropletGlow).coerceIn(0f, 0.44f)),
+                            primaryGlow.copy(alpha = (0.04f + 0.32f * dropletGlow).coerceIn(0f, 0.48f)),
+                            Color.White.copy(alpha = (0.025f + 0.09f * dropletGlow).coerceIn(0f, 0.22f)),
+                        ),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            val glyphMod = Modifier.graphicsLayer {
+                translationY = glyphOffsetYDp.dp.toPx()
+                rotationZ = glyphRotZ
+                scaleY = glyphScaleY
+                scaleX = 1f + (1f - glyphScaleY) * 0.42f
+            }
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = glyphMod.size(23.dp),
+                )
+            } else if (label != null) {
+                Text(
+                    text = label,
+                    color = tint,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = glyphMod,
+                )
+            }
         }
     }
 }
@@ -1685,6 +2369,20 @@ private fun ShimmerText(
     ),
     baseAlpha: Float = 0.55f,
 ) {
+    val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val disableInfiniteLoops by PlayerSettings.disableInfiniteLoops.collectAsStateWithLifecycle()
+    val baseColor = Color.White.copy(alpha = baseAlpha)
+    if (reduceAnimation || disableInfiniteLoops) {
+        Text(
+            text = text,
+            style = style,
+            color = baseColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier,
+        )
+        return
+    }
     val transition = rememberInfiniteTransition(label = "lossless-shimmer")
     val progress = transition.animateFloat(
         initialValue = 0f,
@@ -1695,7 +2393,6 @@ private fun ShimmerText(
         ),
         label = "lossless-shimmer-progress",
     )
-    val baseColor = Color.White.copy(alpha = baseAlpha)
     // The glyphs are laid out and drawn once, in plain white, and the moving
     // band is painted over them in the draw phase with SrcIn — which keeps the
     // glyphs' coverage and takes the gradient's colour, the same pixels a
@@ -1780,4 +2477,147 @@ private fun TrackAnalysisState.localizedLabel(): String = when (this) {
     TrackAnalysisState.ANALYSING -> stringResource(Res.string.analysis_in_progress)
     TrackAnalysisState.WAITING -> stringResource(Res.string.waiting)
     TrackAnalysisState.FAILED -> stringResource(Res.string.failed)
+}
+
+private const val BRIGHT_HIGHLIGHT_LUMINANCE_CAP = 0.22f
+
+internal data class ArtworkHighlightStyle(
+    val fillPrimary: Color,
+    val fillSecondary: Color,
+    val fillAlphaPrimary: Float,
+    val fillAlphaSecondary: Float,
+    val underlayAlpha: Float,
+    val rimTop: Color,
+    val rimMid: Color,
+    val rimBottom: Color,
+    val activeIconTint: Color,
+)
+
+private data class ArtworkHighlightState(
+    val fraction: Float,
+    val style: ArtworkHighlightStyle,
+    val tint: Color,
+)
+
+private fun Color.calmBrightTone(): Color {
+    val lum = luminance()
+    if (lum <= BRIGHT_HIGHLIGHT_LUMINANCE_CAP) return this
+    val scale = (BRIGHT_HIGHLIGHT_LUMINANCE_CAP / lum).pow(1f / 2.2f)
+    val t = (1f - scale).coerceIn(0f, 0.56f)
+    return lerp(this, Color.Black, t)
+}
+
+internal fun resolveArtworkHighlightStyle(
+    primaryAccent: Color?,
+    secondaryAccent: Color?,
+): ArtworkHighlightStyle {
+    if (primaryAccent == null) {
+        return ArtworkHighlightStyle(
+            fillPrimary = Color.White,
+            fillSecondary = Color.White,
+            fillAlphaPrimary = 0.20f,
+            fillAlphaSecondary = 0.14f,
+            underlayAlpha = 0f,
+            rimTop = Color.White.copy(alpha = 0.36f),
+            rimMid = Color.White.copy(alpha = 0.20f),
+            rimBottom = Color.White.copy(alpha = 0.28f),
+            activeIconTint = Color.White.copy(alpha = 0.96f),
+        )
+    }
+    val secondary = secondaryAccent ?: primaryAccent
+    val fillPrimary = primaryAccent.calmBrightTone()
+    val fillSecondary = secondary.calmBrightTone()
+    val maxLum = maxOf(primaryAccent.luminance(), secondary.luminance())
+    val brightExcess = ((maxLum - BRIGHT_HIGHLIGHT_LUMINANCE_CAP) / (1f - BRIGHT_HIGHLIGHT_LUMINANCE_CAP))
+        .coerceIn(0f, 1f)
+    return ArtworkHighlightStyle(
+        fillPrimary = fillPrimary,
+        fillSecondary = fillSecondary,
+        fillAlphaPrimary = 0.72f,
+        fillAlphaSecondary = 0.66f,
+        underlayAlpha = 0.26f + 0.18f * brightExcess,
+        rimTop = Color.White.copy(alpha = 0.42f),
+        rimMid = fillPrimary.copy(alpha = 0.45f),
+        rimBottom = fillSecondary.copy(alpha = 0.65f),
+        activeIconTint = Color.White.copy(alpha = 0.96f),
+    )
+}
+
+@Composable
+private fun rememberArtworkHighlightState(
+    highlighted: Boolean,
+    primaryAccent: Color?,
+    secondaryAccent: Color?,
+): ArtworkHighlightState {
+    val hasPalette = primaryAccent != null
+    val animPrimary by animateColorAsState(
+        targetValue = primaryAccent ?: Color.White,
+        animationSpec = tween(500),
+        label = "highlightPrimary",
+    )
+    val animSecondary by animateColorAsState(
+        targetValue = secondaryAccent ?: primaryAccent ?: Color.White,
+        animationSpec = tween(500),
+        label = "highlightSecondary",
+    )
+    val fraction by animateFloatAsState(
+        targetValue = if (highlighted) 1f else 0f,
+        animationSpec = tween(220),
+        label = "highlightFraction",
+    )
+    val style = remember(hasPalette, animPrimary, animSecondary) {
+        resolveArtworkHighlightStyle(
+            primaryAccent = if (hasPalette) animPrimary else null,
+            secondaryAccent = if (hasPalette) animSecondary else null,
+        )
+    }
+    val targetTint = if (highlighted) style.activeIconTint else Color.White.copy(alpha = 0.75f)
+    val tint by animateColorAsState(targetTint, label = "highlightTint")
+    return ArtworkHighlightState(fraction = fraction, style = style, tint = tint)
+}
+
+private fun Modifier.dualShadeHighlight(
+    highlightedFraction: Float,
+    style: ArtworkHighlightStyle,
+    circular: Boolean,
+): Modifier = drawBehind {
+    if (highlightedFraction <= 0.005f) return@drawBehind
+    if (style.underlayAlpha > 0f) {
+        drawRect(color = Color.Black.copy(alpha = style.underlayAlpha * highlightedFraction))
+    }
+    val radius = size.maxDimension * (if (circular) 0.72f else 0.85f)
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                style.fillPrimary.copy(alpha = style.fillAlphaPrimary * highlightedFraction),
+                style.fillSecondary.copy(alpha = style.fillAlphaSecondary * highlightedFraction),
+            ),
+            center = Offset(size.width * 0.5f, size.height * 0.36f),
+            radius = radius,
+        ),
+    )
+    val strokePx = 0.9.dp.toPx()
+    val rimBrush = Brush.linearGradient(
+        colors = listOf(
+            style.rimTop.copy(alpha = style.rimTop.alpha * highlightedFraction),
+            style.rimMid.copy(alpha = style.rimMid.alpha * highlightedFraction),
+            style.rimBottom.copy(alpha = style.rimBottom.alpha * highlightedFraction),
+        ),
+        start = Offset.Zero,
+        end = Offset(size.width, size.height),
+    )
+    if (circular) {
+        drawCircle(
+            brush = rimBrush,
+            radius = (size.minDimension - strokePx) / 2f,
+            style = Stroke(width = strokePx),
+        )
+    } else {
+        drawRect(
+            brush = rimBrush,
+            topLeft = Offset(strokePx / 2f, strokePx / 2f),
+            size = Size(size.width - strokePx, size.height - strokePx),
+            style = Stroke(width = strokePx),
+        )
+    }
 }

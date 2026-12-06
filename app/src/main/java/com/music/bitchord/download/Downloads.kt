@@ -1,3 +1,14 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.download
 
 import android.content.Context
@@ -5,20 +16,26 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Environment
 import com.music.bitchord.data.DebugLog as Log
+import com.music.bitchord.data.LocalMediaRepository
 import androidx.core.content.ContextCompat
 import com.music.bitchord.data.innertube.StreamResolver
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.DownloadFormat
 import com.music.bitchord.data.settings.DownloadQuality
 import com.music.bitchord.data.sources.SourceResolver
 import com.music.bitchord.data.sources.SourceStream
 import com.music.bitchord.data.sources.StreamFormat
 import com.music.bitchord.data.sources.TrackMatcher
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,11 +43,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.OutputStream
 import java.io.File
 import java.util.Locale
@@ -71,12 +93,33 @@ object Downloads {
     private const val TAG = "BitChord"
     private const val KEY_SAVED_METADATA = "downloaded_tracks_metadata"
     private const val KEY_SAVED_COLLECTIONS = "downloaded_collections"
+    private const val KEY_CANCELLED_IDS = "cancelled_download_ids"
+
+    /**
+     * The index lives here, not in the settings file.
+     *
+     * See [migrateLegacy]. The only thing worth keeping on disk that is not
+     * rewritten on every download is the record of which downloads exist.
+     */
+    private const val PREFS_FILE = "bitchord_downloads"
+
+    /** Where it lived until this release; read once, then cleared. */
+    private const val LEGACY_PREFS_FILE = "bitchord_settings"
+
+    /**
+     * Bumped when a blob's shape changes. A future field that cannot be
+     * defaulted should refuse to load loudly rather than silently emptying a
+     * library that exists on disk.
+     */
+    private const val INDEX_VERSION = 1
+    private const val KEY_INDEX_VERSION = "downloaded_index_version"
 
     private lateinit var prefs: SharedPreferences
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(String.serializer(), String.serializer())
     private val metadataSerializer = MapSerializer(String.serializer(), SavedSongMetadata.serializer())
     private val collectionSerializer = MapSerializer(String.serializer(), SavedCollection.serializer())
+    private val cancelledSerializer = SetSerializer(String.serializer())
 
     private val _active = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     val active: StateFlow<Map<String, DownloadState>> = _active.asStateFlow()
@@ -113,6 +156,11 @@ object Downloads {
 
     private val _collections = MutableStateFlow<Map<String, SavedCollection>>(emptyMap())
 
+    private val _cancelled = MutableStateFlow<Set<String>>(emptySet())
+
+    /** True when the user explicitly cancelled downloading [videoId]. */
+    fun isCancelled(videoId: String): Boolean = videoId in _cancelled.value
+
     /**
      * The releases that were downloaded *as* releases, by the id they were asked
      * for under.
@@ -126,6 +174,7 @@ object Downloads {
 
     /** Waiting, in the order asked for. Guarded by [lock]. */
     private val pending = LinkedHashMap<String, Song>()
+    private val managedRequests = mutableSetOf<String>()
 
     private val lock = Any()
 
@@ -142,17 +191,79 @@ object Downloads {
      */
     private val running = LinkedHashMap<String, Job?>()
 
+    private val indexReady = CompletableDeferred<Unit>()
+
+    /** Suspends until the download index has been read off disk. */
+    suspend fun awaitIndexReady() {
+        indexReady.await()
+    }
+
     fun init(context: Context) {
-        prefs = context.getSharedPreferences("bitchord_settings", Context.MODE_PRIVATE)
-        _saved.value = runCatching {
-            json.decodeFromString(serializer, prefs.getString(KEY_SAVED, null) ?: "{}")
-        }.getOrDefault(emptyMap())
-        _savedMetadata.value = runCatching {
-            json.decodeFromString(metadataSerializer, prefs.getString(KEY_SAVED_METADATA, null) ?: "{}")
-        }.getOrDefault(emptyMap())
-        _collections.value = runCatching {
-            json.decodeFromString(collectionSerializer, prefs.getString(KEY_SAVED_COLLECTIONS, null) ?: "{}")
-        }.getOrDefault(emptyMap())
+        prefs = context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+        val legacy = context.getSharedPreferences(LEGACY_PREFS_FILE, Context.MODE_PRIVATE)
+        migrateLegacy(legacy)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val saved = decode(KEY_SAVED, serializer) { prefs.getString(it, null) }
+            val metadata = decode(KEY_SAVED_METADATA, metadataSerializer) { prefs.getString(it, null) }
+            val collections = decode(KEY_SAVED_COLLECTIONS, collectionSerializer) { prefs.getString(it, null) }
+            val cancelled = decodeSet(KEY_CANCELLED_IDS) { prefs.getString(it, null) }
+            _saved.updateAndGet { saved + it }
+            _savedMetadata.updateAndGet { metadata + it }
+            _collections.updateAndGet { collections + it }
+            _cancelled.updateAndGet { cancelled + it }
+            indexReady.complete(Unit)
+        }
+    }
+
+    private fun migrateLegacy(legacy: SharedPreferences) {
+        if (prefs.getString(KEY_INDEX_VERSION, null) != null) return
+        val moves: List<Pair<String, (String) -> Map<String, *>>> = listOf(
+            KEY_SAVED to { raw: String -> json.decodeFromString(serializer, raw) },
+            KEY_SAVED_METADATA to { raw: String -> json.decodeFromString(metadataSerializer, raw) },
+            KEY_SAVED_COLLECTIONS to { raw: String -> json.decodeFromString(collectionSerializer, raw) },
+        )
+        val editor = prefs.edit()
+        var moved = 0
+        for ((key, decodeFn) in moves) {
+            val raw = legacy.getString(key, null) ?: continue
+            editor.putString(key, raw)
+            moved++
+            runCatching { decodeFn(raw) }.onFailure {
+                Log.w(TAG, "legacy $key unreadable, left in place: ${it.message}")
+            }
+        }
+        if (moved == 0) {
+            editor.putString(KEY_INDEX_VERSION, INDEX_VERSION.toString())
+            editor.commit()
+            return
+        }
+        if (!editor.commit()) {
+            Log.w(TAG, "download index migration did not commit; keeping the legacy keys")
+            return
+        }
+        val clear = legacy.edit()
+        moves.forEach { (key, _) -> clear.remove(key) }
+        clear.commit()
+        editor.putString(KEY_INDEX_VERSION, INDEX_VERSION.toString()).commit()
+        Log.i(TAG, "moved $moved download index blobs into $PREFS_FILE")
+    }
+
+    private fun <T> decode(key: String, serializer: KSerializer<Map<String, T>>, read: (String) -> String?): Map<String, T> {
+        val raw = read(key) ?: return emptyMap()
+        return runCatching { json.decodeFromString(serializer, raw) }
+            .getOrElse {
+                Log.w(TAG, "download index '$key' unreadable (${it.message}); treating as empty")
+                emptyMap()
+            }
+    }
+
+    private fun decodeSet(key: String, read: (String) -> String?): Set<String> {
+        val raw = read(key) ?: return emptySet()
+        return runCatching { json.decodeFromString(cancelledSerializer, raw) }
+            .getOrElse {
+                Log.w(TAG, "download index '$key' unreadable (${it.message}); treating as empty")
+                emptySet()
+            }
     }
 
     // ---- Asking -------------------------------------------------------------
@@ -172,11 +283,14 @@ object Downloads {
      * catches the rest.
      *
      * @param from what release this track was asked for as part of, when it was
-     *   one of many. Carried no further than [DownloadSession], which is the
-     *   only thing that has to say *why* forty tracks are in the queue.
+     *   one of many. Used by the download manager's progress rows.
      */
-    fun enqueue(context: Context, song: Song, from: String? = null) {
+    fun enqueue(context: Context, song: Song, from: String? = null, managedPlaylist: Boolean = false) {
         val id = song.videoId
+        if (!managedPlaylist) {
+            keepDownloads(listOf(id))
+            recordCancelled { it - id }
+        }
         if (!AppSettings.downloadsAllowedNow) {
             // Distinct from the duplicate-tap no-op below: nothing is in flight
             // here to leave alone, and a refusal nobody is told about reads as a
@@ -192,6 +306,7 @@ object Downloads {
         synchronized(lock) {
             if (id in pending || id in running) return
             pending[id] = song
+            if (managedPlaylist) managedRequests.add(id)
         }
         _active.update { it + (id to DownloadState.Queued) }
         DownloadSession.queued(song, from)
@@ -204,7 +319,10 @@ object Downloads {
             // means the queue has nothing to drain it and would sit there
             // looking accepted forever.
             Log.w(TAG, "could not start the download service: ${it.message}")
-            synchronized(lock) { pending.remove(id) }
+            synchronized(lock) {
+                pending.remove(id)
+                managedRequests.remove(id)
+            }
             fail(id, "Downloads can't start right now")
         }
     }
@@ -221,15 +339,32 @@ object Downloads {
     fun cancel(videoId: String) {
         val job = synchronized(lock) {
             pending.remove(videoId)
+            managedRequests.remove(videoId)
             if (videoId !in running) return@synchronized null
             running.remove(videoId)
         }
         job?.cancel()
         clear(videoId)
+        recordCancelled { it + videoId }
         // A download the user called off is not something they need reminding to
         // check on, so it leaves the manager rather than sitting in it as a
         // permanent "cancelled" row.
         DownloadSession.forget(videoId)
+    }
+
+    internal fun clearCancelledForTest(videoId: String) {
+        recordCancelled { it - videoId }
+    }
+
+    private fun recordCancelled(update: (Set<String>) -> Set<String>) {
+        if (!::prefs.isInitialized) {
+            _cancelled.updateAndGet(update)
+            return
+        }
+        synchronized(recordLock) {
+            val updated = _cancelled.updateAndGet(update)
+            prefs.edit().putString(KEY_CANCELLED_IDS, json.encodeToString(cancelledSerializer, updated)).apply()
+        }
     }
 
     // ---- The record ---------------------------------------------------------
@@ -355,13 +490,20 @@ object Downloads {
      * tracks is actually on disk is answered where it is read — see
      * [collectionsAmong].
      */
-    fun rememberCollection(target: DownloadTarget, songs: List<Song>) {
+    fun rememberCollection(
+        target: DownloadTarget,
+        songs: List<Song>,
+        newPlaylistProfile: PlaylistDownloadProfile? = null,
+    ) {
         if (songs.isEmpty()) return
-        val ids = songs.map { it.videoId }.distinct()
+        val ids = songs.map { it.videoId }
         recordCollections { current ->
-            val existing = current[target.id]
+            val existing = current[target.id] ?: current.values.firstOrNull {
+                it.id.removePrefix("VL") == target.id.removePrefix("VL")
+            }
+            val profile = if (existing == null) newPlaylistProfile else existing.syncProfile
             val record = SavedCollection(
-                id = target.id,
+                id = existing?.id ?: target.id,
                 title = target.title,
                 subtitle = target.subtitle,
                 // Once the remote cover has been cached, do not replace it with
@@ -374,11 +516,87 @@ object Downloads {
                 // different depths of the same page, so the two asks are merged
                 // rather than the second replacing the first — but the new order
                 // leads, since it is the one just seen on screen.
-                videoIds = (ids + (existing?.videoIds ?: emptyList())).distinct(),
+                videoIds = when {
+                    existing?.syncProfile != null -> existing.videoIds
+                    profile != null -> ids
+                    else -> (ids + existing?.videoIds.orEmpty()).distinct()
+                },
+                addedAt = if (existing == null) System.currentTimeMillis() else existing.addedAt,
+                syncProfile = profile,
+                retiredVideoIds = existing?.retiredVideoIds.orEmpty(),
             )
-            current + (target.id to record)
+            current + (record.id to record)
         }
     }
+
+    fun collectionFor(browseId: String): SavedCollection? {
+        val id = (recordIdOf(browseId) ?: browseId).removePrefix("VL")
+        return _collections.value.values.firstOrNull { it.id.removePrefix("VL") == id }
+    }
+
+    /** Explicit tracks and ordinary collections keep their copy independently of playlist sync. */
+    fun keepDownloads(videoIds: Collection<String>) {
+        synchronized(lock) {
+            managedRequests.removeAll(videoIds.toSet())
+            val uris = videoIds.mapNotNull { _saved.value[it] }.toSet()
+            if (_savedMetadata.value.values.none { it.playlistManaged && it.uri in uris }) return
+            record(saved = { it }, meta = { metadata ->
+                metadata.mapValues { (_, entry) ->
+                    if (entry.uri in uris && entry.playlistManaged) entry.copy(playlistManaged = false) else entry
+                }
+            })
+        }
+    }
+
+    /** Only a complete, fresh read may replace a downloaded playlist's membership. */
+    suspend fun updatePlaylistCollection(
+        id: String,
+        profile: PlaylistDownloadProfile,
+        songs: List<Song>,
+        canApply: () -> Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        var applied = false
+        recordCollections { records ->
+            val current = records[id] ?: return@recordCollections records
+            if (!canApply() || (current.syncProfile != null && current.syncProfile != profile)) return@recordCollections records
+            val ids = songs.map { it.videoId }
+            applied = true
+            records + (id to current.withSyncedTracks(profile, ids))
+        }
+        applied
+    }
+
+    suspend fun prunePlaylistDownloads(context: Context, collectionId: String, canApply: () -> Boolean) =
+        withContext(Dispatchers.IO) {
+            val retired = _collections.value[collectionId]?.retiredVideoIds.orEmpty()
+            for (videoId in retired) {
+                if (!canApply()) return@withContext
+                synchronized(collectionLock) {
+                    synchronized(lock) {
+                        synchronized(recordLock) prune@{
+                            val collection = _collections.value[collectionId] ?: return@prune
+                            if (videoId !in collection.retiredVideoIds || !canApply()) return@prune
+                            val uri = _saved.value[videoId]
+                            if (videoId in pending || videoId in running) return@prune
+                            if (uri != null) {
+                                val aliases = _saved.value.filterValues { it == uri }.keys
+                                if (aliases.any { it in pending || it in running }) return@prune
+                                if (canPrunePlaylistDownload(aliases, _savedMetadata.value, _collections.value.values)) {
+                                    val target = uri.toUri()
+                                    if (DownloadStore.exists(context, target) && !DownloadStore.delete(context, target)) {
+                                        return@prune
+                                    }
+                                    record(saved = { it - aliases }, meta = { it - aliases })
+                                }
+                            }
+                            recordCollections {
+                                it + (collectionId to collection.copy(retiredVideoIds = collection.retiredVideoIds - videoId))
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
     /** Replace a collection's remote artwork URL with its durable local copy. */
     fun rememberCollectionArtwork(id: String, thumbnailUrl: String) {
@@ -406,12 +624,24 @@ object Downloads {
      * device — the "delete download" a whole album or playlist card offers,
      * where a single track only ever offers [delete].
      */
-    suspend fun deleteCollection(context: Context, id: String): Boolean {
-        val record = _collections.value[id] ?: return false
+    suspend fun deleteCollection(context: Context, id: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = id.removePrefix("VL")
+        val record = _collections.value[id]
+            ?: _collections.value.values.firstOrNull { it.id == id || it.id.removePrefix("VL") == clean }
+            ?: return@withContext false
         var any = false
-        record.videoIds.forEach { videoId -> if (delete(context, videoId)) any = true }
-        forgetCollection(id)
-        return any
+        val toDeleteIds = record.videoIds.toSet()
+        val currentSaved = _saved.value
+        toDeleteIds.forEach { videoId ->
+            val uri = currentSaved[videoId]?.toUri()
+            if (uri != null && DownloadStore.delete(context, uri)) {
+                any = true
+            }
+        }
+        record(saved = { it - toDeleteIds }, meta = { it - toDeleteIds })
+        forgetCollection(record.id)
+        if (record.id != id) forgetCollection(id)
+        any
     }
 
     /**
@@ -433,13 +663,19 @@ object Downloads {
      * its own.
      */
     const val PLAYLIST_PREFIX = "local:playlist:"
+    const val ALBUM_PREFIX = "local:album:"
 
     /** The page id for the release recorded under [id]. */
     fun pageIdFor(id: String): String = PLAYLIST_PREFIX + id
 
+    fun pageIdFor(release: SavedCollection): String =
+        if (release.playlist) PLAYLIST_PREFIX + release.id else ALBUM_PREFIX + release.id
+
     /** The release [pageIdFor] built [browseId] from, or null if it didn't. */
-    fun recordIdOf(browseId: String): String? =
-        browseId.removePrefix(PLAYLIST_PREFIX).takeIf { it != browseId && it.isNotEmpty() && !it.startsWith("sp_local_") }
+    fun recordIdOf(browseId: String): String? {
+        val bare = browseId.removePrefix(PLAYLIST_PREFIX).removePrefix(ALBUM_PREFIX)
+        return bare.takeIf { bare != browseId && bare.isNotEmpty() && !bare.startsWith("sp_local_") }
+    }
 
     /**
      * The playlists and albums downloaded whole, in name order, without their
@@ -514,9 +750,11 @@ object Downloads {
             val map = update(_collections.value)
             _collections.value = map
             if (::prefs.isInitialized) {
-                prefs.edit()
-                    .putString(KEY_SAVED_COLLECTIONS, json.encodeToString(collectionSerializer, map))
-                    .apply()
+                synchronized(recordLock) {
+                    persistLocked(
+                        mapOf(KEY_SAVED_COLLECTIONS to json.encodeToString(collectionSerializer, map)),
+                    )
+                }
             }
         }
     }
@@ -538,6 +776,7 @@ object Downloads {
         uri: Uri,
         downloadFormat: String? = null,
         artworkUri: String? = null,
+        newlyCreated: Boolean = false,
     ) {
         val ids = setOf(asked.videoId, fetched.videoId)
         // MediaStore supplies this for exported downloads, but app-private and
@@ -588,12 +827,18 @@ object Downloads {
             downloadFormat = downloadFormat,
             dateAddedSeconds = dateAddedSeconds,
         )
-        record(
-            saved = { it + ids.associateWith { id -> uri.toString() } },
-            meta = {
-                it + mapOf(asked.videoId to metaAsked, fetched.videoId to metaFetched)
-            },
-        )
+        synchronized(lock) {
+            val managed = newlyCreated && asked.videoId in managedRequests
+            record(
+                saved = { it + ids.associateWith { uri.toString() } },
+                meta = {
+                    it + mapOf(
+                        asked.videoId to metaAsked.copy(playlistManaged = managed),
+                        fetched.videoId to metaFetched.copy(playlistManaged = managed),
+                    )
+                },
+            )
+        }
     }
 
     /**
@@ -610,16 +855,34 @@ object Downloads {
         saved: (Map<String, String>) -> Map<String, String>,
         meta: (Map<String, SavedSongMetadata>) -> Map<String, SavedSongMetadata>,
     ) {
-        val savedMap = _saved.updateAndGet(saved)
-        val metaMap = _savedMetadata.updateAndGet(meta)
-        if (!::prefs.isInitialized) return
+        if (!::prefs.isInitialized) {
+            _saved.updateAndGet(saved)
+            _savedMetadata.updateAndGet(meta)
+            return
+        }
         synchronized(recordLock) {
-            prefs.edit()
-                .putString(KEY_SAVED, json.encodeToString(serializer, savedMap))
-                .putString(KEY_SAVED_METADATA, json.encodeToString(metadataSerializer, metaMap))
-                .apply()
+            val savedMap = _saved.updateAndGet(saved)
+            val metaMap = _savedMetadata.updateAndGet(meta)
+            persistLocked(
+                buildMap {
+                    put(KEY_SAVED, json.encodeToString(serializer, savedMap))
+                    put(KEY_SAVED_METADATA, json.encodeToString(metadataSerializer, metaMap))
+                },
+            )
         }
     }
+
+    /**
+     * The single write path. Coalesced and committed off the caller's thread
+     * via [CoalescingWriter] so batch completions cost one atomic disk write.
+     */
+    private val indexWriter = CoalescingWriter { payload ->
+        prefs.edit().apply {
+            payload.forEach { (key, value) -> putString(key, value) }
+        }.commit()
+    }
+
+    private fun persistLocked(payload: Map<String, String>) = indexWriter.submit(payload)
 
     private val recordLock = Any()
 
@@ -711,12 +974,13 @@ object Downloads {
             val saved = _saved.value
             val metadataByUri = metadata.values.associateBy { it.uri }
             val seenUris = HashSet<String>()
+            val verifiedUris = mutableMapOf<String, Boolean>()
 
             record.videoIds.mapNotNull { videoId ->
                 val uriString = saved[videoId] ?: metadata[videoId]?.uri ?: return@mapNotNull null
-                if (!seenUris.add(uriString)) return@mapNotNull null
+                if (record.syncProfile == null && !seenUris.add(uriString)) return@mapNotNull null
                 val uri = uriString.toUri()
-                if (!DownloadStore.exists(context, uri)) {
+                if (!verifiedUris.getOrPut(uriString) { DownloadStore.exists(context, uri) }) {
                     // Both a video id and its catalogue replacement can name
                     // this file. Prune every alias now that the one disk check
                     // has established that the shared file is gone.
@@ -779,7 +1043,10 @@ object Downloads {
 
     /** [videoId] is finished, one way or another, and no longer holds a worker. */
     internal fun onIdle(videoId: String) {
-        synchronized(lock) { running.remove(videoId) }
+        synchronized(lock) {
+            running.remove(videoId)
+            managedRequests.remove(videoId)
+        }
     }
 
     /** Whether anything is still queued or in flight — see [DownloadService]'s workers. */
@@ -794,7 +1061,10 @@ object Downloads {
      * forever as already in flight.
      */
     internal fun onStopped() {
-        synchronized(lock) { running.clear() }
+        synchronized(lock) {
+            managedRequests.removeAll(running.keys)
+            running.clear()
+        }
     }
 
     /**
@@ -879,6 +1149,7 @@ object Downloads {
         // would let a change made mid-download splice two renditions into
         // one file.
         val quality = AppSettings.downloadQuality.value
+        val format = AppSettings.downloadFormat.value
 
         // Asked before the lookup rather than after it, unlike the check on the
         // route's own filename below. A file already sitting in Music under a
@@ -889,15 +1160,19 @@ object Downloads {
         // be lossless are worth guessing at: an `.m4a` may be this app's ALAC
         // or its AAC, and adopting the wrong one would quietly answer a request
         // for lossless with a transcode.
-        if (quality.keepsLossless) {
+        if (quality.keepsLossless && format == DownloadFormat.AUTO) {
             LOSSLESS_EXTENSIONS.firstNotNullOfOrNull { extension ->
                 DownloadStore.existing(context, DownloadStore.fileNameFor(track, extension))
             }?.let { uri ->
                 return@withContext Prepared(song.videoId, track, route = null, alreadyAt = uri)
             }
+        } else if (format == DownloadFormat.MP3) {
+            DownloadStore.existing(context, DownloadStore.fileNameFor(track, "mp3"))?.let { uri ->
+                return@withContext Prepared(song.videoId, track, route = null, alreadyAt = uri)
+            }
         }
 
-        val route = routeFor(context, track, quality)
+        val route = routeFor(context, track, quality, format)
         Log.d(TAG, "downloading ${song.videoId} as .${route.extension} (${route.describe}, ${quality.label})")
         Prepared(song.videoId, track, route = route, alreadyAt = null)
     }
@@ -1004,7 +1279,11 @@ object Downloads {
                             artwork = artwork?.await(),
                         )
                     }
-                    remember(song, track, savedUri, route.downloadFormat)
+                    remember(song, track, savedUri, route.downloadFormat, newlyCreated = true)
+                    val words = lyrics?.await()
+                    if (AppSettings.downloadLyricsOffline.value && words != null) {
+                        saveLyricsOffline(context, track, words)
+                    }
                     DownloadSession.done(id)
                     clear(id)
                     Log.d(TAG, "saved offline ${if (manifest.dash) "DASH" else "HLS"} package for $name")
@@ -1027,8 +1306,11 @@ object Downloads {
                 MediaTagger.embed(context, destination.tagUri, track, route.extension, words, cover)
                 val artworkUri = MediaTagger.persistArtwork(context, track.thumbnailUrl, cover)
                 val savedUri = destination.commit()
+                if (AppSettings.downloadLyricsOffline.value && words != null) {
+                    saveLyricsOffline(context, track, words)
+                }
                 pending = null
-                remember(song, track, savedUri, route.downloadFormat, artworkUri)
+                remember(song, track, savedUri, route.downloadFormat, artworkUri, newlyCreated = true)
                 DownloadSession.done(id)
                 clear(id)
                 Log.d(TAG, "saved $name")
@@ -1044,6 +1326,48 @@ object Downloads {
             // a lyrics search per already-downloaded track.
             lyrics?.cancel()
             artwork?.cancel()
+        }
+    }
+
+    private fun saveLyricsOffline(context: Context, track: Song, words: LyricsTag.Embeddable) {
+        val lrc = words.enhanced?.takeIf { it.isNotBlank() } ?: words.plain
+        if (lrc.isBlank()) return
+
+        val stem = DownloadStore.fileNameFor(track, "").removeSuffix(".")
+        val lrcName = "$stem.lrc"
+        val videoIdLrc = "${track.videoId}.lrc"
+
+        runCatching {
+            // 1. Download/Music/ChordPlay/lyrics
+            val defaultLyricsDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "Music/ChordPlay/lyrics"
+            )
+            if (!defaultLyricsDir.exists()) defaultLyricsDir.mkdirs()
+            File(defaultLyricsDir, lrcName).writeText(lrc)
+            File(defaultLyricsDir, videoIdLrc).writeText(lrc)
+
+            // 2. Custom folder / lyrics if configured
+            val customUri = AppSettings.customDownloadLocationUri.value
+            if (AppSettings.saveToCustomDownloadLocation.value && !customUri.isNullOrBlank()) {
+                val folder = LocalMediaRepository.selectedFolder(customUri)
+                if (folder != null) {
+                    val customLyricsDir = File(folder.absolutePath, "lyrics")
+                    if (!customLyricsDir.exists()) customLyricsDir.mkdirs()
+                    File(customLyricsDir, lrcName).writeText(lrc)
+                    File(customLyricsDir, videoIdLrc).writeText(lrc)
+                }
+            }
+
+            // 3. App private lyrics backup
+            val privateLyricsDir = File(context.filesDir, "downloads/lyrics")
+            if (!privateLyricsDir.exists()) privateLyricsDir.mkdirs()
+            File(privateLyricsDir, lrcName).writeText(lrc)
+            File(privateLyricsDir, videoIdLrc).writeText(lrc)
+
+            Log.d(TAG, "saved offline synced lyrics for ${track.videoId} ($lrcName)")
+        }.onFailure {
+            Log.w(TAG, "could not save offline lyrics for ${track.videoId}: ${it.message}")
         }
     }
 
@@ -1092,7 +1416,14 @@ object Downloads {
      *   than to the middle of this one. [Downloader.fetch] resolves again after
      *   a mid-download refusal and has to ask for the same rung it started on.
      */
-    private suspend fun routeFor(context: Context, track: Song, quality: DownloadQuality): Route {
+    private suspend fun routeFor(
+        context: Context,
+        track: Song,
+        quality: DownloadQuality,
+        format: DownloadFormat,
+    ): Route {
+        val targetMp3Kbps = Mp3Transcoder.targetBitrateKbps(quality)
+
         fromSources(track, quality)?.let { (stream, storable) ->
             // A manifest is an index, not audio. Whichever kind it is, fetching
             // it as a file writes the index into something named `.flac` —
@@ -1103,6 +1434,55 @@ object Downloads {
             val dash = OfflineDash.handles(stream.url)
             val hls = stream.url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
             val packaged = hls || dash
+            val assembled = packaged && storable.extension in ManifestFile.EXTENSIONS
+
+            if (format == DownloadFormat.M4A && !storable.extension.equals("m4a", ignoreCase = true)) {
+                Log.d(TAG, "skipping .${storable.extension} source because format is pinned to M4A")
+                return@let
+            }
+
+            if (format == DownloadFormat.MP3) {
+                if (!packaged && storable.extension.equals("mp3", ignoreCase = true)) {
+                    val directBadge = stream.format.downloadBadge()
+                        ?: youtubeDownloadBadge("mp3", stream.format.kbps ?: targetMp3Kbps)
+                    return Route(
+                        extension = "mp3",
+                        mimeType = "audio/mpeg",
+                        describe = stream.format.summary,
+                        downloadFormat = directBadge,
+                        taggable = true,
+                        write = { sink, onProgress ->
+                            Downloader.fetchDirect(stream.url, stream.headers, sink, onProgress)
+                        },
+                    )
+                }
+                if (packaged && !assembled) {
+                    Log.d(TAG, "can't transcode packaged .${storable.extension} manifest; taking YouTube for MP3")
+                    return@let
+                }
+                val describeSource = if (assembled) {
+                    "${stream.format.summary} (assembled from ${if (dash) "DASH" else "HLS"})"
+                } else {
+                    stream.format.summary
+                }
+                return transcodedMp3Route(
+                    context = context,
+                    videoId = track.videoId,
+                    targetKbps = targetMp3Kbps,
+                    sourceExt = storable.extension,
+                    describeSource = describeSource,
+                ) { sourceSink, onSourceProgress ->
+                    if (assembled) {
+                        ManifestFile.write(
+                            context.cacheDir, stream.url, stream.headers, dash,
+                            storable.extension, sourceSink, onSourceProgress,
+                        )
+                    } else {
+                        Downloader.fetchDirect(stream.url, stream.headers, sourceSink, onSourceProgress)
+                    }
+                }
+            }
+
             // A manifest's segments are joined back into one ordinary file —
             // see [ManifestFile] — exported or not, so a lossless download is
             // a `.flac` wherever it lands. Exports used to decline manifests
@@ -1110,7 +1490,7 @@ object Downloads {
             // as a manifest, so an exporting user heard FLAC and saved 131kbps
             // AAC. Only a codec the assembler can't file falls through to the
             // package (in-app) or YouTube (export) below.
-            if (packaged && storable.extension in ManifestFile.EXTENSIONS) {
+            if (assembled) {
                 return Route(
                     extension = storable.extension,
                     mimeType = storable.mimeType,
@@ -1144,10 +1524,21 @@ object Downloads {
             )
         }
         // MediaStore.Audio refuses audio/webm on affected Android versions.
-        // Keep Opus for app-private downloads, but pin exported downloads to
-        // AAC-in-MP4 for both the initial resolve and any mid-transfer retry.
-        val requireM4a = AppSettings.exportDownloads.value
+        // Keep Opus for app-private AUTO downloads, and pin M4A / MP3 / exported
+        // downloads to AAC-in-MP4 for both the initial resolve and retry.
+        val requireM4a = resolveYouTubeRequireM4a(AppSettings.exportDownloads.value, format)
         val stream = StreamResolver.resolveForDownload(track.videoId, quality.maxKbps, requireM4a)
+        if (format == DownloadFormat.MP3) {
+            return transcodedMp3Route(
+                context = context,
+                videoId = track.videoId,
+                targetKbps = targetMp3Kbps,
+                sourceExt = stream.downloadExtension,
+                describeSource = "${stream.kbps}kbps ${stream.mimeType}",
+            ) { sourceSink, onSourceProgress ->
+                Downloader.fetch(track.videoId, stream, quality.maxKbps, requireM4a, sourceSink, onSourceProgress)
+            }
+        }
         return Route(
             extension = stream.downloadExtension,
             mimeType = stream.downloadMimeType,
@@ -1158,6 +1549,73 @@ object Downloads {
             },
         )
     }
+
+    /**
+     * Downloads a resolved stream into a temporary file, transcodes it to CBR MP3
+     * with native LAME, and streams the finished file into [sink] with unified
+     * 0..70% (fetch) + 70..95% (encode) + 95..100% (copy) progress reporting.
+     */
+    private fun transcodedMp3Route(
+        context: Context,
+        videoId: String,
+        targetKbps: Int,
+        sourceExt: String,
+        describeSource: String,
+        fetchSource: suspend (OutputStream, (Long, Long) -> Unit) -> Unit,
+    ): Route = Route(
+        extension = "mp3",
+        mimeType = "audio/mpeg",
+        describe = "$describeSource -> ${targetKbps}kbps MP3",
+        downloadFormat = youtubeDownloadBadge("mp3", targetKbps),
+        taggable = true,
+        write = { sink, onProgress ->
+            val stamp = "${videoId.hashCode()}-${System.nanoTime()}"
+            val cleanExt = sourceExt.substringBefore('?').ifBlank { "m4a" }
+            val sourceTmp = File(context.cacheDir, "mp3-src-$stamp.$cleanExt")
+            val mp3Tmp = File(context.cacheDir, "mp3-out-$stamp.mp3")
+            try {
+                BufferedOutputStream(sourceTmp.outputStream()).use { tempSink ->
+                    fetchSource(tempSink) { written, total ->
+                        val step = if (total > 0L) {
+                            ((written.toDouble() / total).coerceIn(0.0, 1.0) * 700.0).toLong()
+                        } else {
+                            0L
+                        }
+                        onProgress(step, 1000L)
+                    }
+                    tempSink.flush()
+                }
+                Mp3Transcoder.transcodeToMp3(
+                    sourceFile = sourceTmp,
+                    outputFile = mp3Tmp,
+                    bitrateKbps = targetKbps,
+                ) { fraction ->
+                    val step = 700L + (fraction.coerceIn(0f, 1f) * 250f).toLong()
+                    onProgress(step, 1000L)
+                }
+                onProgress(950L, 1000L)
+                val outLength = mp3Tmp.length()
+                BufferedInputStream(mp3Tmp.inputStream()).use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    var copied = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        sink.write(buffer, 0, read)
+                        copied += read
+                        if (outLength > 0L) {
+                            val tail = (copied.toDouble() / outLength).coerceIn(0.0, 1.0) * 50.0
+                            onProgress(950L + tail.toLong(), 1000L)
+                        }
+                    }
+                }
+                onProgress(1000L, 1000L)
+            } finally {
+                sourceTmp.delete()
+                mp3Tmp.delete()
+            }
+        },
+    )
 
     /**
      * The stream to keep for [track] from a configured source, with how to file
@@ -1344,6 +1802,7 @@ internal data class SavedSongMetadata(
     val downloadFormat: String? = null,
     /** Stable creation time for downloads that MediaStore does not index. */
     val dateAddedSeconds: Long? = null,
+    val playlistManaged: Boolean = false,
 )
 
 /**
@@ -1374,9 +1833,19 @@ private fun StreamFormat.downloadBadge(): String? = when {
  * the download. This is display metadata only: the bytes are still the exact
  * WebM/Opus or MP4/AAC rendition returned by YouTube.
  */
+internal fun resolveYouTubeRequireM4a(exportDownloads: Boolean, format: DownloadFormat): Boolean =
+    when (format) {
+        DownloadFormat.AUTO -> exportDownloads
+        DownloadFormat.M4A, DownloadFormat.MP3 -> true
+    }
+
 internal fun youtubeDownloadBadge(extension: String, kbps: Int): String? {
     if (kbps <= 0) return null
-    val codec = if (extension.equals("m4a", ignoreCase = true)) "AAC" else "OPUS"
+    val codec = when {
+        extension.equals("mp3", ignoreCase = true) -> "MP3"
+        extension.equals("m4a", ignoreCase = true) -> "AAC"
+        else -> "OPUS"
+    }
     return "$codec · $kbps kbps"
 }
 
@@ -1430,6 +1899,14 @@ data class DownloadTarget(
  * see [Downloads.collectionsAmong].
  */
 @kotlinx.serialization.Serializable
+data class PlaylistDownloadProfile(val accountId: String?, val profileId: String?)
+
+internal fun isSyncableYouTubePlaylist(browseId: String): Boolean {
+    val rawId = browseId.removePrefix("VL")
+    return rawId.startsWith("PL") && rawId.length > 2 && rawId.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+}
+
+@kotlinx.serialization.Serializable
 data class SavedCollection(
     val id: String,
     val title: String,
@@ -1438,7 +1915,26 @@ data class SavedCollection(
     val playlist: Boolean = false,
     /** In the order the page listed them, which is the order to play them in. */
     val videoIds: List<String> = emptyList(),
+    val addedAt: Long? = null,
+    val syncProfile: PlaylistDownloadProfile? = null,
+    val retiredVideoIds: Set<String> = emptySet(),
 )
+
+internal fun SavedCollection.withSyncedTracks(profile: PlaylistDownloadProfile, tracks: List<String>): SavedCollection {
+    val retained = tracks.toSet()
+    return copy(
+        videoIds = tracks,
+        syncProfile = profile,
+        retiredVideoIds = (retiredVideoIds + videoIds.filterNot(retained::contains)) - retained,
+    )
+}
+
+internal fun canPrunePlaylistDownload(
+    aliases: Set<String>,
+    metadata: Map<String, SavedSongMetadata>,
+    collections: Collection<SavedCollection>,
+): Boolean = aliases.isNotEmpty() && aliases.all { metadata[it]?.playlistManaged == true } &&
+    collections.none { collection -> collection.videoIds.any(aliases::contains) }
 
 /** A [SavedCollection] with its surviving tracks attached, ready to draw. */
 data class DownloadedCollection(
@@ -1449,3 +1945,43 @@ data class DownloadedCollection(
     val playlist: Boolean,
     val songs: List<Song>,
 )
+
+/**
+ * The one write path for the download index.
+ *
+ * Calls are serialised on [lock] and never block the caller; the sink runs on
+ * [scope], coalescing bursts down to the final state.
+ */
+internal class CoalescingWriter(
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val sink: (Map<String, String>) -> Unit,
+) {
+    private val lock = Any()
+    private var pending: Map<String, String>? = null
+    private var draining = false
+
+    fun submit(payload: Map<String, String>) {
+        val start = synchronized(lock) {
+            pending = payload
+            if (draining) return
+            draining = true
+            true
+        }
+        if (start) scope.launch { drain() }
+    }
+
+    private suspend fun drain() {
+        try {
+            while (true) {
+                val next = synchronized(lock) { pending.also { pending = null } } ?: break
+                sink(next)
+            }
+        } finally {
+            val missed = synchronized(lock) {
+                if (pending == null) draining = false
+                pending != null
+            }
+            if (missed) scope.launch { drain() }
+        }
+    }
+}

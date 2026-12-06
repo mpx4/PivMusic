@@ -1,5 +1,8 @@
 package com.music.bitchord.ui.components
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,8 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.VisibilityOff
 import com.music.bitchord.data.settings.AppSettings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -137,6 +139,7 @@ fun BrowseActionsSheet(
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    onAddToOtherPlaylist: (() -> Unit)? = null,
     onPlay: (() -> Unit)? = null,
     onShuffle: (() -> Unit)? = null,
     /** Null where the sheet was opened from the page it would navigate to. */
@@ -186,6 +189,7 @@ fun BrowseActionsSheet(
      */
     onRenameInSheet: (() -> Unit)? = null,
     startRenaming: Boolean = false,
+    onDismiss: (() -> Unit)? = null,
 ) {
     val menu = presentation == SongActionsPresentation.Menu
     var renaming by remember { mutableStateOf(startRenaming) }
@@ -212,28 +216,47 @@ fun BrowseActionsSheet(
         Column(
             modifier
                 .fillMaxWidth()
-                .then(if (menu) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                .then(
+                    if (menu) {
+                        Modifier.verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier.animateContentSize(
+                            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
+                        )
+                    },
+                ),
         ) {
             if (!menu) {
-                BrowseSheetHeader(target)
+                if (target.type == BrowseType.PLAYLIST && onDismiss != null) {
+                    PlaylistSheetHeader(target.title, target.subtitle, target.thumbnailUrl, onDismiss)
+                } else {
+                    BrowseSheetHeader(target)
+                }
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline)
             }
 
             onPlay?.let { ActionRow(Icons.Rounded.PlayArrow, stringResource(R.string.play), onClick = it) }
             onShuffle?.let { ActionRow(BitChordIcons.Shuffle, stringResource(R.string.shuffle), onClick = it) }
             ActionRow(
-                Icons.AutoMirrored.Rounded.PlaylistPlay,
+                BitChordIcons.PlayNext,
                 stringResource(R.string.play_next),
                 onClick = onPlayNext,
             )
             ActionRow(
-                Icons.AutoMirrored.Rounded.QueueMusic,
+                BitChordIcons.AddToQueue,
                 stringResource(R.string.add_to_queue),
                 onClick = onAddToQueue,
             )
+            onAddToOtherPlaylist?.let {
+                ActionRow(
+                    BitChordIcons.PlaylistAdd,
+                    stringResource(R.string.add_to_other_playlist),
+                    onClick = it,
+                )
+            }
             ActionRow(
                 icon = Icons.Rounded.PushPin,
-                label = if (isSpeedDialPinned) "Unpin from Speed Dial" else "Pin to Speed Dial",
+                label = if (isSpeedDialPinned) stringResource(R.string.unpin_from_your_space) else stringResource(R.string.pin_to_your_space),
                 onClick = {
                     AppSettings.togglePinSpeedDial(
                         com.music.bitchord.data.model.ShelfItem(
@@ -246,6 +269,36 @@ fun BrowseActionsSheet(
                     )
                 },
             )
+            if (AppSettings.appDesignStyle.collectAsStateWithLifecycle().value == com.music.bitchord.data.settings.AppDesignStyle.CHORDPLAY) {
+                val browseShelfItem = remember(target.browseId, target.title, target.subtitle, target.thumbnailUrl) {
+                    com.music.bitchord.data.model.ShelfItem(
+                        title = target.title,
+                        subtitle = target.subtitle,
+                        thumbnailUrl = target.thumbnailUrl,
+                        videoId = null,
+                        browseId = target.browseId,
+                    )
+                }
+                val globalShowLabels by AppSettings.speedDialShowLabels.collectAsStateWithLifecycle()
+                val labelOverrides by AppSettings.speedDialLabelOverrides.collectAsStateWithLifecycle()
+                val tileId = target.browseId?.removePrefix("VL") ?: target.title.trim()
+                val isTileLabelShown = globalShowLabels != (tileId in labelOverrides)
+                if (isSpeedDialPinned) {
+                    ActionRow(
+                        icon = Icons.Rounded.Edit,
+                        label = if (isTileLabelShown) stringResource(R.string.hide_tile_name) else stringResource(R.string.show_tile_name),
+                        onClick = { AppSettings.toggleSpeedDialTileLabel(browseShelfItem) },
+                    )
+                }
+                ActionRow(
+                    icon = Icons.Rounded.VisibilityOff,
+                    label = stringResource(R.string.hide_from_your_space),
+                    onClick = {
+                        AppSettings.hideFromSpeedDial(browseShelfItem)
+                        onDismiss?.invoke()
+                    },
+                )
+            }
             onTogglePin?.let {
                 ActionRow(
                     BitChordIcons.Pin,

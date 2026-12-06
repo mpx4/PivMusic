@@ -1,9 +1,20 @@
+/*
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.screens.settings.previews
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,13 +29,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,249 +53,363 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.music.bitchord.R
-import com.music.bitchord.data.settings.AppDesignStyle
 import com.music.bitchord.data.settings.AppSettings
-import com.music.bitchord.data.settings.PivMusicPalette
+import com.music.bitchord.data.settings.ChordPlayPalette
+import com.music.bitchord.data.settings.DockStyle
+import com.music.bitchord.data.settings.MiniPlayerTimelineStyle
+import com.music.bitchord.data.settings.NavPage
 import com.music.bitchord.data.settings.ThemeMode
+import com.music.bitchord.ui.icons.BitChordIcons
+import com.music.bitchord.ui.performance.displayDensityLabel
+import com.music.bitchord.ui.screens.localizedLabel
+import com.music.bitchord.ui.screens.settings.localizedLabel
+import com.music.bitchord.ui.theme.fontFamilyFor
 
 /**
- * Authentic 1:1 live dashboard preview showing how theme mode, PivMusic color palette,
- * glass effects, and blur interact on the actual home screen components.
+ * Live Appearance preview mirroring ChordPlay's active theme mode, AMOLED setting,
+ * palette or custom preset, selected app typography, display density scale,
+ * dock style (Normal vs Adaptive vs Liquid Glass) with blur/glass intensity,
+ * miniplayer timeline accent, and configured bottom dock tabs.
  */
 @Composable
 fun AppearanceLivePreview(
     modifier: Modifier = Modifier,
 ) {
+    val showLivePreviews by AppSettings.showSettingsLivePreviews.collectAsStateWithLifecycle()
+    if (!showLivePreviews) return
+
     val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
-    val designStyle by AppSettings.appDesignStyle.collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
+    val amoledDarkMode by AppSettings.amoledDarkMode.collectAsStateWithLifecycle()
+    val appFontChoice by AppSettings.appFontChoice.collectAsStateWithLifecycle()
+    val displayDensityScale by AppSettings.displayDensityScale.collectAsStateWithLifecycle()
     val palette by AppSettings.colorPalette.collectAsStateWithLifecycle()
+    val dockStyle by AppSettings.dockStyle.collectAsStateWithLifecycle()
+    val adaptiveDockBlurIntensity by AppSettings.adaptiveDockBlurIntensity.collectAsStateWithLifecycle()
     val liquidGlass by AppSettings.liquidGlass.collectAsStateWithLifecycle()
+    val liquidGlassIntensity by AppSettings.liquidGlassIntensity.collectAsStateWithLifecycle()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val navTabs by AppSettings.navTabs.collectAsStateWithLifecycle()
+    val miniPlayerTimelineStyle by AppSettings.miniPlayerTimelineStyle.collectAsStateWithLifecycle()
     val activeArtworkUrl by AppSettings.activeTrackArtworkUrl.collectAsStateWithLifecycle()
+    val activeTitle by AppSettings.activeTrackTitle.collectAsStateWithLifecycle()
+    val activeArtist by AppSettings.activeTrackArtist.collectAsStateWithLifecycle()
     val customPalettes by AppSettings.customPalettes.collectAsStateWithLifecycle()
     val activeCustomPaletteId by AppSettings.activeCustomPaletteId.collectAsStateWithLifecycle()
     val activeCustomPalette = activeCustomPaletteId?.let { id ->
         customPalettes.firstOrNull { it.id == id }
     }
 
-    val isLight = theme == ThemeMode.LIGHT
-    val isPivMusic = designStyle == AppDesignStyle.CHORDPLAY
+    val isLight = when (theme) {
+        ThemeMode.LIGHT -> true
+        ThemeMode.DARK -> false
+        ThemeMode.SYSTEM -> !systemDark
+    }
+    val fontFamily = fontFamilyFor(appFontChoice)
 
     val activePrimary = if (activeCustomPalette != null) {
         Color(activeCustomPalette.primaryHex)
-    } else if (isPivMusic) {
-        if (palette == PivMusicPalette.DYNAMIC_MONET) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            Color(palette.primaryColorHex)
-        }
+    } else if (palette == ChordPlayPalette.DYNAMIC_MONET) {
+        MaterialTheme.colorScheme.primary
     } else {
-        if (isLight) Color.Black else Color.White
+        Color(palette.primaryColorHex)
     }
 
     val activeSecondary = if (activeCustomPalette != null) {
         Color(activeCustomPalette.secondaryHex)
-    } else if (isPivMusic) {
-        if (palette == PivMusicPalette.DYNAMIC_MONET) {
-            MaterialTheme.colorScheme.secondary
-        } else {
-            Color(palette.secondaryColorHex)
-        }
+    } else if (palette == ChordPlayPalette.DYNAMIC_MONET) {
+        MaterialTheme.colorScheme.secondary
     } else {
-        Color(0xFFFA2D48)
+        Color(palette.secondaryColorHex)
     }
 
     val targetBg = when {
-        !isPivMusic -> if (isLight) MaterialTheme.colorScheme.surface else Color(0xFF0F1012)
+        !isLight && amoledDarkMode -> Color.Black
         activeCustomPalette != null -> {
-            Color(activeCustomPalette.surfaceHex).copy(alpha = if (reduceDynamicBlur) 1f else 0.90f)
+            Color(activeCustomPalette.surfaceHex).copy(alpha = if (reduceDynamicBlur) 1f else 0.92f)
         }
-        palette == PivMusicPalette.DYNAMIC_MONET -> {
-            if (reduceDynamicBlur) {
-                MaterialTheme.colorScheme.surfaceVariant
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f)
-            }
+        palette == ChordPlayPalette.DYNAMIC_MONET -> {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (reduceDynamicBlur) 1f else 0.90f)
         }
         isLight && reduceDynamicBlur -> Color(0xFFF0F2F6)
-        isLight -> Color(0xFFF7F8FA).copy(alpha = 0.95f)
+        isLight -> Color(0xFFF7F8FA).copy(alpha = 0.96f)
         reduceDynamicBlur -> when (palette) {
-            PivMusicPalette.CHORDPLAY_CRIMSON -> Color(0xFF160D12)
-            PivMusicPalette.ELECTRIC_VIOLET -> Color(0xFF141622)
-            PivMusicPalette.SUNSET_AMBER -> Color(0xFF1A1410)
-            PivMusicPalette.EMERALD_NOIR -> Color(0xFF0F1D16)
-            PivMusicPalette.MONOCHROME -> Color(0xFF121214)
-            PivMusicPalette.DYNAMIC_ARTWORK -> MaterialTheme.colorScheme.surface
-            PivMusicPalette.DYNAMIC_MONET -> MaterialTheme.colorScheme.surfaceVariant
+            ChordPlayPalette.CHORDPLAY_CRIMSON -> Color(0xFF160D12)
+            ChordPlayPalette.ELECTRIC_VIOLET -> Color(0xFF141622)
+            ChordPlayPalette.SUNSET_AMBER -> Color(0xFF1A1410)
+            ChordPlayPalette.EMERALD_NOIR -> Color(0xFF0F1D16)
+            ChordPlayPalette.MONOCHROME -> Color(0xFF121214)
+            ChordPlayPalette.DYNAMIC_ARTWORK -> Color(0xFF15161B)
+            ChordPlayPalette.DYNAMIC_MONET -> MaterialTheme.colorScheme.surfaceVariant
         }
         else -> when (palette) {
-            PivMusicPalette.CHORDPLAY_CRIMSON -> Color(0xFF160D12).copy(alpha = 0.90f)
-            PivMusicPalette.ELECTRIC_VIOLET -> Color(0xFF141622).copy(alpha = 0.90f)
-            PivMusicPalette.SUNSET_AMBER -> Color(0xFF1A1410).copy(alpha = 0.90f)
-            PivMusicPalette.EMERALD_NOIR -> Color(0xFF0F1D16).copy(alpha = 0.90f)
-            PivMusicPalette.MONOCHROME -> Color(0xFF121214).copy(alpha = 0.90f)
-            PivMusicPalette.DYNAMIC_ARTWORK -> MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
-            PivMusicPalette.DYNAMIC_MONET -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.90f)
+            ChordPlayPalette.CHORDPLAY_CRIMSON -> Color(0xFF160D12).copy(alpha = 0.92f)
+            ChordPlayPalette.ELECTRIC_VIOLET -> Color(0xFF141622).copy(alpha = 0.92f)
+            ChordPlayPalette.SUNSET_AMBER -> Color(0xFF1A1410).copy(alpha = 0.92f)
+            ChordPlayPalette.EMERALD_NOIR -> Color(0xFF0F1D16).copy(alpha = 0.92f)
+            ChordPlayPalette.MONOCHROME -> Color(0xFF121214).copy(alpha = 0.92f)
+            ChordPlayPalette.DYNAMIC_ARTWORK -> Color(0xFF15161B).copy(alpha = 0.92f)
+            ChordPlayPalette.DYNAMIC_MONET -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
         }
     }
 
-    val animatedBg by animateColorAsState(targetValue = targetBg, animationSpec = tween(300), label = "bg")
-    val animatedPrimary by animateColorAsState(targetValue = activePrimary, animationSpec = tween(300), label = "primary")
+    val animatedBg by animateColorAsState(targetValue = targetBg, animationSpec = tween(280), label = "appearanceBg")
+    val animatedPrimary by animateColorAsState(targetValue = activePrimary, animationSpec = tween(280), label = "appearancePrimary")
 
-    val textColor = MaterialTheme.colorScheme.onSurface
-    val subtextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val textColor = if (isLight) Color(0xFF121318) else Color.White
+    val subtextColor = if (isLight) Color(0xFF5A5E6B) else Color.White.copy(alpha = 0.68f)
+    val tileSurface = if (isLight) Color(0xFFE7EAF2).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f)
+
+    val effectiveGlassIntensity = when {
+        dockStyle == DockStyle.LIQUID || liquidGlass -> liquidGlassIntensity
+        dockStyle == DockStyle.ADAPTIVE -> adaptiveDockBlurIntensity
+        else -> 0.25f
+    }.coerceIn(0.1f, 1f)
 
     val borderColor = when {
-        !isPivMusic -> if (isLight) MaterialTheme.colorScheme.outline.copy(alpha = 0.30f) else Color(0xFF2C2C2E)
-        liquidGlass -> animatedPrimary.copy(alpha = 0.45f)
+        dockStyle == DockStyle.LIQUID || liquidGlass -> animatedPrimary.copy(alpha = 0.22f + 0.28f * effectiveGlassIntensity)
         isLight -> MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-        else -> animatedPrimary.copy(alpha = 0.25f)
+        else -> animatedPrimary.copy(alpha = 0.22f)
     }
 
-    val cardCornerRadius = if (isPivMusic) 24.dp else 16.dp
+    val densityMultiplier = displayDensityScale.coerceIn(0.85f, 1.15f)
+    val visibleTabs = AppSettings.visibleNavPages(navTabs)
+
+    val paletteLabel = activeCustomPalette?.name ?: palette.label
+    val dockLabel = dockStyle.localizedLabel()
+    val densityLabel = displayDensityLabel(displayDensityScale)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .shadow(12.dp, RoundedCornerShape(cardCornerRadius), spotColor = animatedPrimary.copy(alpha = 0.20f))
-            .clip(RoundedCornerShape(cardCornerRadius))
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .shadow(
+                elevation = 10.dp,
+                shape = RoundedCornerShape(22.dp),
+                spotColor = animatedPrimary.copy(alpha = 0.18f),
+            )
+            .clip(RoundedCornerShape(22.dp))
             .background(animatedBg)
-            .border(1.dp, borderColor, RoundedCornerShape(cardCornerRadius))
-            .padding(16.dp),
+            .border(1.dp, borderColor, RoundedCornerShape(22.dp))
+            .padding(14.dp),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: PivMusic Logo + LIVE PREVIEW badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+        CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = fontFamily)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header Row reflecting real active settings
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_logo),
-                        contentDescription = null,
-                        tint = animatedPrimary,
-                        modifier = Modifier.size(20.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(animatedPrimary),
                     )
                     Text(
-                        text = "PivMusic",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = animatedPrimary,
-                        letterSpacing = 0.5.sp,
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(animatedPrimary.copy(alpha = 0.16f))
-                        .border(1.dp, animatedPrimary.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = "LIVE PREVIEW",
+                        text = "PREVIEW",
                         style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = fontFamily,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
+                            letterSpacing = 1.sp,
                         ),
                         color = animatedPrimary,
                     )
+                    Text(
+                        text = "• $paletteLabel • $dockLabel • $densityLabel",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = fontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = subtextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-            }
 
-            Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
 
-            // Greeting line
-            Text(
-                text = "Back in the mix.",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = textColor,
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            // Mini Category Filter Pills: All, Chill, Energy, Focus
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val moods = listOf(
-                    "All" to true,
-                    "Chill" to false,
-                    "Energy" to false,
-                    "Focus" to false,
-                )
-                moods.forEach { (mood, isSelected) ->
-                    val pillBg = if (isSelected) {
-                        animatedPrimary
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isLight) 0.8f else 0.45f)
-                    }
-                    val pillTextColor = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        subtextColor
-                    }
-                    val pillBorder = if (isSelected) {
-                        BorderStrokeModifier(animatedPrimary)
-                    } else {
-                        Modifier.border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(16.dp))
+                // Tiles scaled gently by Display Density
+                val tileHeight = (50f * densityMultiplier).dp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(tileHeight)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(tileSurface)
+                            .border(1.dp, textColor.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(tileHeight)
+                                    .clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp))
+                                    .background(Brush.linearGradient(listOf(animatedPrimary, activeSecondary))),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (!activeArtworkUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = activeArtworkUrl,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_logo),
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp),
+                            ) {
+                                Text(
+                                    text = activeTitle ?: "Now Playing",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = fontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = textColor,
+                                )
+                                Text(
+                                    text = activeArtist ?: appFontChoice.localizedLabel(),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = fontFamily,
+                                        fontSize = 9.5.sp,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = subtextColor,
+                                )
+                            }
+                        }
                     }
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(pillBg)
-                            .then(pillBorder)
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center,
+                            .weight(1f)
+                            .height(tileHeight)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(tileSurface)
+                            .border(1.dp, textColor.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
                     ) {
-                        Text(
-                            text = mood,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            color = pillTextColor,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(tileHeight)
+                                    .clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp))
+                                    .background(Brush.linearGradient(listOf(activeSecondary, animatedPrimary))),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp),
+                            ) {
+                                Text(
+                                    text = theme.localizedLabel(),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = fontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = textColor,
+                                )
+                                Text(
+                                    text = if (!isLight && amoledDarkMode) "AMOLED" else appFontChoice.localizedLabel(),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = fontFamily,
+                                        fontSize = 9.5.sp,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = subtextColor,
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
 
-            // 2 Mini Speed Dial Cards (Legends Never Die & Starboy)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // Speed Dial Card 1
+                // Real Dock & MiniPlayer Reflection:
+                // Normal shows floating pill over separate dock bar; Adaptive/Liquid shows integrated dock
+                val isIntegratedDock = dockStyle != DockStyle.NORMAL
+                val miniSurfaceAlpha = when {
+                    reduceDynamicBlur -> 0.96f
+                    dockStyle == DockStyle.LIQUID || liquidGlass -> 0.52f + 0.28f * effectiveGlassIntensity
+                    dockStyle == DockStyle.ADAPTIVE -> 0.65f + 0.25f * effectiveGlassIntensity
+                    else -> 0.90f
+                }
+                val miniBackground = if (isLight) Color.White.copy(alpha = miniSurfaceAlpha) else Color(0xFF1A1C23).copy(alpha = miniSurfaceAlpha)
+
+                // MiniPlayer pill
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = if (isLight) 0.8f else 0.5f))
-                        .border(1.dp, animatedPrimary.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                        .padding(8.dp),
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(miniBackground)
+                        .border(
+                            width = if (dockStyle == DockStyle.LIQUID || liquidGlass) 1.2.dp else 0.8.dp,
+                            color = animatedPrimary.copy(alpha = 0.20f + 0.35f * effectiveGlassIntensity),
+                            shape = RoundedCornerShape(percent = 50),
+                        ),
                 ) {
+                    // Reflect real MiniPlayerTimelineStyle
+                    val timelineBrush = when (miniPlayerTimelineStyle) {
+                        MiniPlayerTimelineStyle.OG_CIRCLE -> Brush.horizontalGradient(listOf(animatedPrimary, animatedPrimary))
+                        MiniPlayerTimelineStyle.AURORA_WAVE -> Brush.horizontalGradient(listOf(animatedPrimary, activeSecondary))
+                        MiniPlayerTimelineStyle.AURORA_SILK -> Brush.horizontalGradient(listOf(activeSecondary, animatedPrimary, Color.White))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth(0.45f)
+                            .height(2.5.dp)
+                            .background(timelineBrush),
+                    )
                     Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    Brush.linearGradient(listOf(animatedPrimary, activeSecondary)),
-                                ),
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Brush.linearGradient(listOf(animatedPrimary, activeSecondary))),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (!activeArtworkUrl.isNullOrBlank()) {
@@ -297,201 +423,114 @@ fun AppearanceLivePreview(
                                 Icon(
                                     painter = painterResource(R.drawable.ic_logo),
                                     contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.8f),
-                                    modifier = Modifier.size(20.dp),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp),
                                 )
                             }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Legends Never Die",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.sp,
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = textColor,
-                            )
-                            Text(
-                                text = "League of Legends",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.sp,
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = subtextColor,
-                            )
-                        }
-                    }
-                }
-
-                // Speed Dial Card 2
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = if (isLight) 0.8f else 0.5f))
-                        .border(1.dp, animatedPrimary.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                        .padding(8.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    Brush.linearGradient(listOf(activeSecondary, animatedPrimary)),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.8f),
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Starboy",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.sp,
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = textColor,
-                            )
-                            Text(
-                                text = "The Weeknd",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.sp,
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = subtextColor,
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Mini Floating Player Pill with Real Playback Controls
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (liquidGlass) 0.85f else 0.65f),
-                    )
-                    .border(
-                        1.dp,
-                        if (liquidGlass) animatedPrimary.copy(alpha = 0.40f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.20f),
-                        RoundedCornerShape(20.dp),
-                    )
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Mini artwork
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Brush.linearGradient(listOf(animatedPrimary, activeSecondary))),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (!activeArtworkUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = activeArtworkUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.width(10.dp))
-
-                    // Track & Artist
-                    Column(modifier = Modifier.weight(1f)) {
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Legends Never Die",
+                            text = activeTitle ?: "Now Playing",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
+                                fontFamily = fontFamily,
+                                fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp,
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             color = textColor,
+                            modifier = Modifier.weight(1f),
                         )
-                        Text(
-                            text = "League of Legends",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.sp,
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = subtextColor,
-                        )
-                    }
-
-                    // Like Heart
-                    Icon(
-                        imageVector = Icons.Rounded.Favorite,
-                        contentDescription = null,
-                        tint = animatedPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-
-                    Spacer(Modifier.width(10.dp))
-
-                    // Play Button Circle
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .shadow(4.dp, CircleShape, spotColor = animatedPrimary)
-                            .clip(CircleShape)
-                            .background(animatedPrimary),
-                        contentAlignment = Alignment.Center,
-                    ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(16.dp),
+                            tint = animatedPrimary,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
+                }
 
-                    Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.height(if (isIntegratedDock) 5.dp else 8.dp))
 
-                    // Skip Next
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = null,
-                        tint = subtextColor,
-                        modifier = Modifier.size(20.dp),
-                    )
+                // Real Navigation Dock Bar tabs reflecting `AppSettings.navTabs` order & visibility
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(
+                            if (isLight) {
+                                Color.White.copy(alpha = if (reduceDynamicBlur) 0.95f else 0.72f)
+                            } else {
+                                Color(0xFF15171E).copy(alpha = if (reduceDynamicBlur) 0.95f else 0.75f)
+                            },
+                        )
+                        .border(
+                            0.8.dp,
+                            if (isIntegratedDock) animatedPrimary.copy(alpha = 0.25f) else textColor.copy(alpha = 0.10f),
+                            RoundedCornerShape(percent = 50),
+                        )
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    visibleTabs.forEachIndexed { idx, page ->
+                        val tabIcon = when (page) {
+                            NavPage.HOME -> BitChordIcons.Home
+                            NavPage.RADIO -> BitChordIcons.TabRadio
+                            NavPage.LIBRARY -> BitChordIcons.TabLibrary
+                            NavPage.PODCASTS -> BitChordIcons.Podcasts
+                            NavPage.SEARCH -> BitChordIcons.TabSearch
+                        }
+                        val tabLabel = stringResource(
+                            when (page) {
+                                NavPage.HOME -> R.string.home
+                                NavPage.RADIO -> R.string.radio
+                                NavPage.LIBRARY -> R.string.library
+                                NavPage.PODCASTS -> R.string.podcasts
+                                NavPage.SEARCH -> R.string.search
+                            },
+                        )
+                        val isSelected = idx == 0
+                        val isLiquid = dockStyle == DockStyle.LIQUID || liquidGlass
+                        val pillColor = when {
+                            !isSelected -> Color.Transparent
+                            isLiquid -> if (isLight) Color.White.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.22f)
+                            dockStyle == DockStyle.ADAPTIVE -> if (isLight) Color.Black.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.42f)
+                            else -> animatedPrimary.copy(alpha = 0.16f)
+                        }
+                        val selectedTint = when {
+                            isLiquid || dockStyle == DockStyle.ADAPTIVE -> textColor
+                            else -> animatedPrimary
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(pillColor)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = tabIcon,
+                                contentDescription = null,
+                                tint = if (isSelected) selectedTint else subtextColor,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = tabLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = fontFamily,
+                                    fontSize = 9.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = if (isSelected) selectedTint else subtextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
-
-private fun BorderStrokeModifier(color: Color): Modifier =
-    Modifier.border(1.dp, color, RoundedCornerShape(16.dp))

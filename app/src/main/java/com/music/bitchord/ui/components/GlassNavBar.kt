@@ -10,6 +10,7 @@
 package com.music.bitchord.ui.components
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,22 +44,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +73,7 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.artworkAt
 import com.music.bitchord.data.settings.AppDesignStyle
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.MiniPlayerTimelineStyle
 import com.music.bitchord.playback.PlaybackPosition
 import com.music.bitchord.ui.components.floatingtabbar.FloatingTabBar
 import com.music.bitchord.ui.components.floatingtabbar.FloatingTabBarDefaults
@@ -77,7 +81,10 @@ import com.music.bitchord.ui.components.floatingtabbar.FloatingTabBarScrollConne
 import com.music.bitchord.ui.haptics.Haptic
 import com.music.bitchord.ui.haptics.rememberHaptics
 import com.music.bitchord.ui.player.PlayerDock
+import com.music.bitchord.ui.theme.rememberArtworkPalette
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * The liquid glass navigation bar: the iOS 26 shape where the now playing
@@ -113,6 +120,7 @@ fun GlassNavBar(
     onExpand: () -> Unit,
     playbackPosition: PlaybackPosition? = null,
     durationMs: Long = 0L,
+    onSeek: ((Long) -> Unit)? = null,
     /** @see com.music.bitchord.data.listentogether.ListenTogether.State.controlsLocked */
     controlsLocked: Boolean = false,
     onBlockedControl: () -> Unit = {},
@@ -167,6 +175,7 @@ fun GlassNavBar(
                     contentColor = contentColor,
                     playbackPosition = playbackPosition,
                     durationMs = durationMs,
+                    onSeek = onSeek,
                     onPlayPause = onPlayPause,
                     onNext = onNext,
                     onPrevious = onPrevious,
@@ -189,6 +198,7 @@ fun GlassNavBar(
                     contentColor = contentColor,
                     playbackPosition = playbackPosition,
                     durationMs = durationMs,
+                    onSeek = onSeek,
                     onPlayPause = onPlayPause,
                     onNext = onNext,
                     onPrevious = onPrevious,
@@ -206,7 +216,7 @@ fun GlassNavBar(
         colors = FloatingTabBarDefaults.colors(
             backgroundColor = Color.Transparent,
             accessoryBackgroundColor = Color.Transparent,
-            indicatorColor = glassIndicatorColor().copy(alpha = 0.5f),
+            indicatorColor = glassIndicatorColor(),
         ),
         // Flat, because the glass is not. Every surface here already draws its
         // own [Shadow.Default] as part of the backdrop pass, and the library's
@@ -318,18 +328,47 @@ private fun GlassNowPlaying(
     pull: MiniPlayerPull?,
     playbackPosition: PlaybackPosition? = null,
     durationMs: Long = 0L,
+    onSeek: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHaptics()
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val horizontalDragOffset = remember { Animatable(0f) }
+    val maxSwipeNudgePx = with(LocalDensity.current) { 14.dp.toPx() }
     val designStyle by AppSettings.appDesignStyle.collectAsStateWithLifecycle()
-    val isClassic = designStyle == AppDesignStyle.CLASSIC_BITCHORD
+    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val miniplayerAnimationSpeed by AppSettings.miniplayerAnimationSpeed.collectAsStateWithLifecycle()
+    val timelineStyle by AppSettings.miniPlayerTimelineStyle.collectAsStateWithLifecycle()
+    var skipDirection by remember { mutableIntStateOf(1) }
+    val trackSlideDurationMs = (
+        320f / miniplayerAnimationSpeed.coerceIn(
+            AppSettings.MIN_MINIPLAYER_ANIMATION_SPEED,
+            AppSettings.MAX_MINIPLAYER_ANIMATION_SPEED,
+        )
+    ).roundToInt().coerceIn(140, 600)
 
-    val pathMeasure = remember { PathMeasure() }
-    val fullBorderPath = remember { Path() }
-    val progressSegmentPath = remember { Path() }
+    var scrubFraction by remember(song.videoId) { mutableStateOf<Float?>(null) }
+    var suppressExpandUntilNanos by remember { mutableLongStateOf(0L) }
+    val currentDurationMs by rememberUpdatedState(durationMs)
+    val currentPlaybackPosition by rememberUpdatedState(playbackPosition)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val artworkPalette = rememberArtworkPalette(song.thumbnailUrl, artPx = ROW_ART_PX, dark = isDark)
+    val auroraPalette = rememberChordWaveAuroraPalette(
+        artworkUrl = song.thumbnailUrl,
+        fallbackPalette = artworkPalette,
+        isDark = isDark,
+        reduceAnimation = reduceAnimation,
+    )
+    val auroraPhase = rememberMiniPlayerAuroraPhase(
+        enabled = timelineStyle != MiniPlayerTimelineStyle.OG_CIRCLE && durationMs > 0L && dock?.panelShown != true,
+        isPlaying = isPlaying,
+        isScrubbing = scrubFraction != null,
+        reduceAnimation = reduceAnimation,
+    )
+    val timelinePaths = remember { MiniPlayerTimelinePaths() }
 
     val pressSource = remember { MutableInteractionSource() }
     val isPressed by pressSource.collectIsPressedAsState()
@@ -357,86 +396,109 @@ private fun GlassNowPlaying(
         // in, and a pull started in the strip above or below it went nowhere —
         // on a bar only 45dp tall to begin with.
         modifier = Modifier
+            // Ahead of the pull lift, so the dock grows from the pill at rest.
+            .playerDockPill(dock)
             // Outside the press scale, which it lifts along with everything else.
             .miniPlayerGestures(
                 pull = pull,
                 onNext = {
+                    skipDirection = 1
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     haptics.play(Haptic.SkipNext)
                     onNext()
                 },
                 onPrevious = {
+                    skipDirection = -1
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     haptics.play(Haptic.SkipPrevious)
                     onPrevious()
                 },
                 locked = controlsLocked,
                 onBlocked = onBlockedControl,
-                enableSwipeToSkip = !isClassic,
+                enableSwipeToSkip = true,
                 onHorizontalDrag = { offset ->
-                    scope.launch { horizontalDragOffset.snapTo(offset) }
+                    val dampened = dampenMiniPlayerSwipe(offset, maxSwipeNudgePx)
+                    scope.launch { horizontalDragOffset.snapTo(dampened) }
                 },
                 onHorizontalDragEnd = {
                     scope.launch {
                         horizontalDragOffset.animateTo(
                             targetValue = 0f,
                             animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMediumLow,
+                                dampingRatio = 0.85f,
+                                stiffness = Spring.StiffnessMedium,
                             ),
                         )
                     }
                 },
+                durationMs = durationMs,
+                currentPositionMs = { currentPlaybackPosition?.positionMs ?: 0L },
+                onScrubStart = {
+                    suppressExpandUntilNanos = Long.MAX_VALUE
+                    scrubFraction = if (currentDurationMs > 0L) {
+                        ((currentPlaybackPosition?.positionMs ?: 0L).toFloat() / currentDurationMs.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                },
+                onScrubMove = { fraction -> scrubFraction = fraction },
+                onScrubSeek = null,
+                onScrubEnd = { ms ->
+                    currentOnSeek?.invoke(ms)
+                    scrubFraction = null
+                    suppressExpandUntilNanos = System.nanoTime() + 250_000_000L
+                },
+                onScrubCancel = {
+                    if (scrubFraction != null) {
+                        scrubFraction = null
+                        suppressExpandUntilNanos = System.nanoTime() + 250_000_000L
+                    }
+                },
             )
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                val factor = if (dock?.panelShown == true) 1f else pressScale
+                scaleX = factor
+                scaleY = factor
             }
             .then(modifier)
             .drawWithContent {
-                drawContent()
-                if (!isClassic && durationMs > 0L) {
-                    val currentMs = playbackPosition?.positionMs ?: 0L
-                    val progress = (currentMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                    if (progress > 0.0005f) {
-                        val strokeInset = 1.dp.toPx()
-                        val h = size.height - 2 * strokeInset
-                        val r = h / 2f
-                        fullBorderPath.reset()
-                        fullBorderPath.addRoundRect(
-                            RoundRect(
-                                left = strokeInset,
-                                top = strokeInset,
-                                right = size.width - strokeInset,
-                                bottom = size.height - strokeInset,
-                                cornerRadius = CornerRadius(r, r),
-                            ),
-                        )
-                        pathMeasure.setPath(fullBorderPath, forceClosed = true)
-                        val totalLen = pathMeasure.length
-                        val segmentLen = progress * totalLen
-
-                        progressSegmentPath.reset()
-                        if (segmentLen > 0f) {
-                            pathMeasure.getSegment(0f, segmentLen, progressSegmentPath, startWithMoveTo = true)
-                            drawPath(
-                                path = progressSegmentPath,
-                                color = contentColor.copy(alpha = 0.35f),
-                                style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round),
-                            )
-                            drawPath(
-                                path = progressSegmentPath,
-                                color = contentColor.copy(alpha = 0.85f),
-                                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round),
-                            )
-                        }
-                    }
+                val activeScrub = scrubFraction
+                val currentMs = playbackPosition?.positionMs ?: 0L
+                val progress = if (durationMs > 0L) {
+                    activeScrub ?: (currentMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
                 }
+                val scrubbing = activeScrub != null
+                drawMiniPlayerTimelineUnderlay(
+                    style = timelineStyle,
+                    progress = progress,
+                    scrubbing = scrubbing,
+                    phase = auroraPhase,
+                    aurora = auroraPalette,
+                    isDark = isDark,
+                    paths = timelinePaths,
+                )
+                drawContent()
+                drawMiniPlayerTimelineOverlay(
+                    style = timelineStyle,
+                    progress = progress,
+                    scrubbing = scrubbing,
+                    phase = auroraPhase,
+                    aurora = auroraPalette,
+                    ogGlowColor = contentColor,
+                    isInline = isInline,
+                    paths = timelinePaths,
+                )
             }
             .clickable(
                 interactionSource = pressSource,
                 indication = null,
-                onClick = onExpand,
+                onClick = {
+                    if (scrubFraction == null && System.nanoTime() >= suppressExpandUntilNanos) {
+                        onExpand()
+                    }
+                },
             ),
     ) {
         Row(
@@ -448,9 +510,8 @@ private fun GlassNowPlaying(
                     vertical = if (isInline) 4.dp else 8.dp,
                 ),
         ) {
-            AsyncImage(
-                model = rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX),
-                contentDescription = null,
+            val artCorner = if (isInline) 6.dp else 8.dp
+            Box(
                 modifier = Modifier
                     .size(artSize)
                     .graphicsLayer {
@@ -458,53 +519,113 @@ private fun GlassNowPlaying(
                     }
                     // Whichever of the two densities is on screen is the one
                     // the player flies to: only one is composed at rest.
-                    .playerDockArt(dock, if (isInline) 6.dp else 8.dp)
-                    .clip(RoundedCornerShape(if (isInline) 6.dp else 8.dp))
+                    .playerDockArt(dock, artCorner)
+                    .clip(RoundedCornerShape(artCorner))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
-            )
+            ) {
+                AnimatedContent(
+                    targetState = song,
+                    contentKey = { it.videoId },
+                    transitionSpec = {
+                        miniPlayerArtTransitionSpec(
+                            direction = skipDirection,
+                            durationMs = trackSlideDurationMs,
+                            reduceAnimation = reduceAnimation,
+                        )
+                    },
+                    label = "glassMiniPlayerArtSlide",
+                ) { targetSong ->
+                    AsyncImage(
+                        model = rememberRemoteArtworkUrl(targetSong)?.artworkAt(ROW_ART_PX),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
             Spacer(Modifier.width(if (isInline) 8.dp else 10.dp))
-            if (isInline) {
-                Text(
-                    text = song.title,
-                    // The same size the expanded row sets it in. Collapsing the
-                    // bar drops the artist line and the skip button, not the
-                    // title's weight in the row — a title that shrank as well
-                    // would read as a different component rather than the same
-                    // one folded up, and the shared element carrying it between
-                    // the two states has one less thing to interpolate.
-                    //
-                    // It costs nothing in height: the row is stretched to the
-                    // tab pill's 45dp either way, and titleMedium's line box
-                    // still clears the 32dp artwork beside it.
-                    style = MaterialTheme.typography.titleMedium,
-                    color = contentColor,
-                    // The inline row shares its width with the tab pill and the
-                    // Search circle, so most titles will not fit at this size.
-                    // Cut with an ellipsis rather than wrapped or scaled.
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+            val activeScrub = scrubFraction
+            val scrubTimeText = if (activeScrub != null && durationMs > 0L) {
+                val previewMs = (activeScrub * durationMs).roundToLong().coerceIn(0L, durationMs)
+                "${formatMiniScrubTime(previewMs)} / ${formatMiniScrubTime(durationMs)}"
             } else {
-                Column(
+                null
+            }
+            if (isInline) {
+                AnimatedContent(
+                    targetState = song,
+                    contentKey = { it.videoId },
+                    transitionSpec = {
+                        miniPlayerTextTransitionSpec(
+                            direction = skipDirection,
+                            durationMs = trackSlideDurationMs,
+                            reduceAnimation = reduceAnimation,
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds(),
+                    label = "glassMiniPlayerInlineTextSlide",
+                ) { targetSong ->
+                    val targetScrubText = if (targetSong.videoId == song.videoId) scrubTimeText else null
+                    Text(
+                        text = targetScrubText ?: targetSong.title,
+                        // The same size the expanded row sets it in. Collapsing the
+                        // bar drops the artist line and the skip button, not the
+                        // title's weight in the row — a title that shrank as well
+                        // would read as a different component rather than the same
+                        // one folded up, and the shared element carrying it between
+                        // the two states has one less thing to interpolate.
+                        //
+                        // It costs nothing in height: the row is stretched to the
+                        // tab pill's 45dp either way, and titleMedium's line box
+                        // still clears the 32dp artwork beside it.
+                        style = MaterialTheme.typography.titleMedium,
+                        color = contentColor,
+                        // The inline row shares its width with the tab pill and the
+                        // Search circle, so most titles will not fit at this size.
+                        // Cut with an ellipsis rather than wrapped or scaled.
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                val titleStyle = MaterialTheme.typography.titleMedium
+                val titlePx = with(LocalDensity.current) { titleStyle.fontSize.toPx() }
+                AnimatedContent(
+                    targetState = song,
+                    contentKey = { it.videoId },
+                    transitionSpec = {
+                        miniPlayerTextTransitionSpec(
+                            direction = skipDirection,
+                            durationMs = trackSlideDurationMs,
+                            reduceAnimation = reduceAnimation,
+                        )
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .graphicsLayer {
-                            translationX = horizontalDragOffset.value * 0.35f
-                        },
-                ) {
-                    ExplicitSongTitle(
-                        song = song,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = contentColor,
-                    )
-                    Text(
-                        text = song.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = contentColor.copy(alpha = 0.7f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                            translationX = horizontalDragOffset.value * 0.65f
+                        }
+                        .playerDockText(dock, titlePx)
+                        .clipToBounds(),
+                    label = "glassMiniPlayerTextSlide",
+                ) { targetSong ->
+                    val targetScrubText = if (targetSong.videoId == song.videoId) scrubTimeText else null
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        ExplicitSongTitle(
+                            song = targetSong,
+                            style = titleStyle,
+                            color = contentColor,
+                        )
+                        Text(
+                            text = targetScrubText ?: targetSong.artist,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (targetScrubText != null) contentColor else contentColor.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             if (isLoading) {
@@ -539,6 +660,7 @@ private fun GlassNowPlaying(
                 Spacer(Modifier.width(8.dp))
                 IconButton(
                     onClick = {
+                        skipDirection = 1
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         haptics.play(Haptic.SkipNext)
                         onNext()

@@ -1,11 +1,16 @@
+/*
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.screens.settings.previews
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -25,255 +30,220 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import com.music.bitchord.data.settings.AppDesignStyle
+import com.music.bitchord.R
 import com.music.bitchord.data.settings.AppSettings
-import com.music.bitchord.data.settings.PivMusicPalette
+import com.music.bitchord.data.settings.ChordPlayPalette
 import com.music.bitchord.data.settings.PlayerLayoutMode
+import com.music.bitchord.data.settings.PlayerWaveStyle
 import com.music.bitchord.ui.icons.BitChordIcons
+import com.music.bitchord.ui.screens.settings.localizedLabel
+import com.music.bitchord.ui.theme.fontFamilyFor
 
 /**
- * Pinned live interactive player preview faithfully mirroring the real PivMusic
- * Now Playing experience with 1:1 authentic layout, atmosphere, and playback controls.
+ * Live Playback preview mirroring ChordPlay's actual player settings:
+ * layout mode (Modern Ambient vs Vinyl Turntable), breathing aura, legacy mesh gradient,
+ * wave style (OG Wave / Aurora Silk / Audio Graph), song status pill, lyrics preview chip,
+ * nerd stats badge, and active typography & color palette.
  */
 @Composable
 fun PlayerLivePreview(
     modifier: Modifier = Modifier,
 ) {
-    val designStyle by AppSettings.appDesignStyle.collectAsStateWithLifecycle()
+    val showLivePreviews by AppSettings.showSettingsLivePreviews.collectAsStateWithLifecycle()
+    if (!showLivePreviews) return
+
+    val appFontChoice by AppSettings.appFontChoice.collectAsStateWithLifecycle()
     val palette by AppSettings.colorPalette.collectAsStateWithLifecycle()
     val playerLayoutMode by AppSettings.playerLayoutMode.collectAsStateWithLifecycle()
+    val playerWaveStyle by AppSettings.playerWaveStyle.collectAsStateWithLifecycle()
     val enableBreathingAura by AppSettings.enableBreathingAura.collectAsStateWithLifecycle()
+    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val legacyMeshGradient by AppSettings.legacyMeshGradient.collectAsStateWithLifecycle()
+    val hideSongStatus by AppSettings.hideSongStatus.collectAsStateWithLifecycle()
+    val hideLyricsPreview by AppSettings.hideLyricsPreview.collectAsStateWithLifecycle()
+    val showNerdStats by AppSettings.showNerdStats.collectAsStateWithLifecycle()
+    val playerAnimationSpeed by AppSettings.playerAnimationSpeed.collectAsStateWithLifecycle()
+    val miniplayerAnimationSpeed by AppSettings.miniplayerAnimationSpeed.collectAsStateWithLifecycle()
     val activeArtworkUrl by AppSettings.activeTrackArtworkUrl.collectAsStateWithLifecycle()
+    val activeTitle by AppSettings.activeTrackTitle.collectAsStateWithLifecycle()
+    val activeArtist by AppSettings.activeTrackArtist.collectAsStateWithLifecycle()
     val customPalettes by AppSettings.customPalettes.collectAsStateWithLifecycle()
     val activeCustomPaletteId by AppSettings.activeCustomPaletteId.collectAsStateWithLifecycle()
     val activeCustomPalette = activeCustomPaletteId?.let { id ->
         customPalettes.firstOrNull { it.id == id }
     }
 
-    val isPivMusic = designStyle == AppDesignStyle.CHORDPLAY
+    val fontFamily = fontFamilyFor(appFontChoice)
+
     val activePrimary = if (activeCustomPalette != null) {
         Color(activeCustomPalette.primaryHex)
-    } else if (isPivMusic) {
-        if (palette == PivMusicPalette.DYNAMIC_MONET) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            Color(palette.primaryColorHex)
-        }
+    } else if (palette == ChordPlayPalette.DYNAMIC_MONET) {
+        MaterialTheme.colorScheme.primary
     } else {
-        Color.White
+        Color(palette.primaryColorHex)
     }
 
     val activeSecondary = if (activeCustomPalette != null) {
         Color(activeCustomPalette.secondaryHex)
-    } else if (isPivMusic) {
-        if (palette == PivMusicPalette.DYNAMIC_MONET) {
-            MaterialTheme.colorScheme.secondary
-        } else {
-            Color(palette.secondaryColorHex)
-        }
+    } else if (palette == ChordPlayPalette.DYNAMIC_MONET) {
+        MaterialTheme.colorScheme.secondary
     } else {
-        Color(0xFFFA2D48)
+        Color(palette.secondaryColorHex)
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "playerLivePreviewTransition")
-    val auraPulse by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "auraPulse",
-    )
+    val animatedPrimary by animateColorAsState(targetValue = activePrimary, animationSpec = tween(280), label = "playerPrimary")
 
-    val vinylRotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(6500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "vinylRotation",
-    )
-
-    val isModern = playerLayoutMode == PlayerLayoutMode.MODERN_AMBIENT
     val isVinyl = playerLayoutMode == PlayerLayoutMode.VINYL_RECORD
+    val waveLabel = stringResource(
+        when (playerWaveStyle) {
+            PlayerWaveStyle.OG_WAVE -> R.string.player_wave_og
+            PlayerWaveStyle.AURORA_SILK -> R.string.player_wave_aurora_silk
+            PlayerWaveStyle.AUDIO_GRAPH -> R.string.player_wave_audio_graph
+        },
+    )
+
+    val textColor = Color.White
+    val subtextColor = Color.White.copy(alpha = 0.65f)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .shadow(16.dp, RoundedCornerShape(26.dp), spotColor = activePrimary.copy(alpha = 0.25f))
-            .clip(RoundedCornerShape(26.dp))
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .shadow(16.dp, RoundedCornerShape(22.dp), spotColor = animatedPrimary.copy(alpha = 0.20f))
+            .clip(RoundedCornerShape(22.dp))
             .background(Color(0xFF0C0D11))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(26.dp)),
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp)),
     ) {
-        // Full-bleed atmospheric blurred artwork backdrop with dark vignette
-        Box(modifier = Modifier.matchParentSize()) {
-            if (!activeArtworkUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = activeArtworkUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(40.dp)
-                        .graphicsLayer { alpha = 0.40f },
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    activePrimary.copy(alpha = 0.35f),
-                                    activeSecondary.copy(alpha = 0.20f),
-                                    Color(0xFF0C0D11),
-                                ),
-                            ),
-                        ),
-                )
-            }
-            // Vertical dark vignette gradient
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.45f),
-                                Color.Black.copy(alpha = 0.65f),
-                                Color.Black.copy(alpha = 0.88f),
-                            ),
+        // Backdrop reflects real `legacyMeshGradient` toggle
+        Canvas(modifier = Modifier.matchParentSize()) {
+            if (legacyMeshGradient) {
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(
+                            animatedPrimary.copy(alpha = 0.32f),
+                            activeSecondary.copy(alpha = 0.18f),
+                            Color(0xFF0C0D11),
                         ),
                     ),
-            )
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(activeSecondary.copy(alpha = 0.28f), Color.Transparent),
+                        center = Offset(size.width * 0.82f, size.height * 0.24f),
+                        radius = size.maxDimension * 0.45f,
+                    ),
+                    radius = size.maxDimension * 0.45f,
+                    center = Offset(size.width * 0.82f, size.height * 0.24f),
+                )
+            } else {
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(
+                            animatedPrimary.copy(alpha = 0.16f),
+                            Color(0xFF0C0D11).copy(alpha = 0.78f),
+                            Color(0xFF0C0D11),
+                        ),
+                    ),
+                )
+            }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // Drag Pill Handle
-            Box(
-                modifier = Modifier
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.35f)),
-            )
-
-            Spacer(Modifier.height(10.dp))
-
-            // Header: "Playing from Lucky Radio" + LIVE PREVIEW badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.60f),
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Column {
-                        Text(
-                            text = "PLAYING FROM",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp,
-                            ),
-                            color = Color.White.copy(alpha = 0.50f),
-                        )
-                        Text(
-                            text = "Lucky Radio",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = Color.White.copy(alpha = 0.90f),
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(activePrimary.copy(alpha = 0.20f))
-                        .border(1.dp, activePrimary.copy(alpha = 0.40f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = "LIVE PREVIEW",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
-                        ),
-                        color = activePrimary,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // Artwork Stage (Modern Ambient with Breathing Aura vs Vinyl Turntable vs Classic Clean)
-            Box(
+        CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = fontFamily)) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(130.dp),
-                contentAlignment = Alignment.Center,
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                when {
-                    isVinyl -> {
-                        // Vinyl Record sliding out from Album Jacket
+                // Header reflects real Layout + Wave Style + Animation Speed
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(animatedPrimary),
+                    )
+                    Text(
+                        text = "PREVIEW",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = fontFamily,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                        ),
+                        color = animatedPrimary,
+                    )
+                    Text(
+                        text = "• ${playerLayoutMode.localizedLabel()} • $waveLabel • ${String.format("%.1fx", miniplayerAnimationSpeed)} / ${String.format("%.1fx", playerAnimationSpeed)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = fontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = subtextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Song status strip (respects `hideSongStatus`)
+                if (!hideSongStatus) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Playing from Queue",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = fontFamily, fontSize = 9.sp),
+                        color = subtextColor,
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Artwork Stage (Modern Ambient vs Vinyl Turntable + Breathing Aura)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(118.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isVinyl) {
                         Box(contentAlignment = Alignment.Center) {
-                            // Spinning Vinyl Record disc sliding out to the right
                             Box(
                                 modifier = Modifier
-                                    .size(112.dp)
-                                    .offset(x = 28.dp)
-                                    .shadow(12.dp, CircleShape, spotColor = Color.Black)
+                                    .size(102.dp)
+                                    .offset(x = 24.dp)
+                                    .shadow(10.dp, CircleShape, spotColor = Color.Black)
                                     .clip(CircleShape)
                                     .background(Color(0xFF101114)),
                                 contentAlignment = Alignment.Center,
@@ -281,10 +251,7 @@ fun PlayerLivePreview(
                                 Canvas(modifier = Modifier.fillMaxSize()) {
                                     val center = this.center
                                     val maxR = size.minDimension / 2f
-                                    val labelR = maxR * 0.38f
-
-                                    // Micro-grooves
-                                    var r = labelR + 4f
+                                    var r = maxR * 0.38f + 4f
                                     while (r < maxR - 6f) {
                                         drawCircle(
                                             color = Color(0x18FFFFFF),
@@ -292,37 +259,20 @@ fun PlayerLivePreview(
                                             center = center,
                                             style = Stroke(width = 1f),
                                         )
-                                        r += 4.5f
+                                        r += 5f
                                     }
-
-                                    // Lead-in groove
                                     drawCircle(
                                         color = Color(0x30FFFFFF),
                                         radius = maxR - 2f,
                                         center = center,
                                         style = Stroke(width = 1.2f),
                                     )
-
-                                    // Anisotropic sheen
-                                    val sheen = Brush.sweepGradient(
-                                        0.00f to Color.Transparent,
-                                        0.12f to Color(0x20FFFFFF),
-                                        0.25f to Color.Transparent,
-                                        0.50f to Color.Transparent,
-                                        0.62f to Color(0x20FFFFFF),
-                                        0.75f to Color.Transparent,
-                                        1.00f to Color.Transparent,
-                                    )
-                                    drawCircle(brush = sheen, radius = maxR, center = center)
                                 }
-
-                                // Center label with rotating artwork
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
-                                        .rotate(vinylRotation)
+                                        .size(38.dp)
                                         .clip(CircleShape)
-                                        .border(1.dp, Color(0x40FFFFFF), CircleShape),
+                                        .background(Brush.linearGradient(listOf(animatedPrimary, activeSecondary))),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (!activeArtworkUrl.isNullOrBlank()) {
@@ -332,32 +282,22 @@ fun PlayerLivePreview(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                         )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(Brush.linearGradient(listOf(activePrimary, activeSecondary))),
-                                        )
                                     }
-                                    // Spindle hole
                                     Box(
                                         modifier = Modifier
                                             .size(6.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFF08090C))
-                                            .border(1.dp, Color(0xFF6B6E78), CircleShape),
+                                            .background(Color(0xFF08090C)),
                                     )
                                 }
                             }
-
-                            // Album Jacket on the left
                             Box(
                                 modifier = Modifier
-                                    .size(118.dp)
-                                    .offset(x = (-26).dp)
-                                    .shadow(14.dp, RoundedCornerShape(12.dp), spotColor = Color.Black)
+                                    .size(108.dp)
+                                    .offset(x = (-22).dp)
+                                    .shadow(12.dp, RoundedCornerShape(12.dp), spotColor = Color.Black)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Brush.linearGradient(listOf(activePrimary, activeSecondary)))
+                                    .background(Brush.linearGradient(listOf(animatedPrimary, activeSecondary)))
                                     .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -370,37 +310,32 @@ fun PlayerLivePreview(
                                     )
                                 } else {
                                     Icon(
-                                        painter = androidx.compose.ui.res.painterResource(com.music.bitchord.R.drawable.ic_logo),
+                                        painter = painterResource(R.drawable.ic_logo),
                                         contentDescription = null,
                                         tint = Color.White.copy(alpha = 0.90f),
-                                        modifier = Modifier.size(44.dp),
+                                        modifier = Modifier.size(38.dp),
                                     )
                                 }
                             }
                         }
-                    }
-                    isModern -> {
-                        // Modern Ambient with Breathing Aura
+                    } else {
                         Box(contentAlignment = Alignment.Center) {
-                            if (enableBreathingAura) {
-                                val auraScale = 1.05f + auraPulse * 0.12f
-                                val auraAlpha = 0.40f + auraPulse * 0.35f
+                            if (enableBreathingAura && !reduceDynamicBlur) {
                                 Box(
                                     modifier = Modifier
-                                        .size((120 * auraScale).dp)
-                                        .blur(26.dp)
+                                        .size(120.dp)
+                                        .blur(22.dp)
                                         .clip(RoundedCornerShape(26.dp))
-                                        .background(activePrimary.copy(alpha = auraAlpha)),
+                                        .background(animatedPrimary.copy(alpha = 0.42f)),
                                 )
                             }
-                            // Squircle album cover
                             Box(
                                 modifier = Modifier
-                                    .size(120.dp)
-                                    .shadow(16.dp, RoundedCornerShape(20.dp), spotColor = Color.Black)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Brush.linearGradient(listOf(activePrimary, activeSecondary)))
-                                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(20.dp)),
+                                    .size(108.dp)
+                                    .shadow(14.dp, RoundedCornerShape(18.dp), spotColor = Color.Black)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Brush.linearGradient(listOf(animatedPrimary, activeSecondary)))
+                                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(18.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (!activeArtworkUrl.isNullOrBlank()) {
@@ -412,303 +347,231 @@ fun PlayerLivePreview(
                                     )
                                 } else {
                                     Icon(
-                                        painter = androidx.compose.ui.res.painterResource(com.music.bitchord.R.drawable.ic_logo),
+                                        painter = painterResource(R.drawable.ic_logo),
                                         contentDescription = null,
                                         tint = Color.White.copy(alpha = 0.90f),
-                                        modifier = Modifier.size(46.dp),
+                                        modifier = Modifier.size(40.dp),
                                     )
                                 }
                             }
                         }
                     }
-                    else -> {
-                        // Classic Clean Apple Music-style Square Cover
-                        Box(
+                }
+
+                // Inline 1-line lyrics preview strip (respects `hideLyricsPreview`)
+                if (!hideLyricsPreview) {
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "♪ Before the moment fades away",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = fontFamily, fontSize = 9.5.sp),
+                            color = animatedPrimary.copy(alpha = 0.92f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Metadata Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeTitle ?: "Now Playing",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = fontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = textColor,
+                        )
+                        Text(
+                            text = activeArtist ?: "ChordPlay",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = fontFamily, fontSize = 10.5.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = subtextColor,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = BitChordIcons.HeartFilled,
+                            contentDescription = null,
+                            tint = animatedPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Icon(
+                            imageVector = BitChordIcons.PlaylistAdd,
+                            contentDescription = null,
+                            tint = subtextColor,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Real Seekbar matching `playerWaveStyle` (`OG_WAVE` / `AURORA_SILK` / `AUDIO_GRAPH`)
+                when (playerWaveStyle) {
+                    PlayerWaveStyle.AUDIO_GRAPH -> {
+                        Row(
                             modifier = Modifier
-                                .size(122.dp)
-                                .shadow(12.dp, RoundedCornerShape(8.dp), spotColor = Color.Black)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Brush.linearGradient(listOf(activePrimary, activeSecondary)))
-                                .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(8.dp)),
-                            contentAlignment = Alignment.Center,
+                                .fillMaxWidth()
+                                .height(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (!activeArtworkUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = activeArtworkUrl,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Icon(
-                                    painter = androidx.compose.ui.res.painterResource(com.music.bitchord.R.drawable.ic_logo),
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.90f),
-                                    modifier = Modifier.size(46.dp),
+                            val bars = listOf(
+                                0.35f, 0.70f, 0.45f, 0.90f, 0.60f, 1.0f, 0.72f, 0.40f,
+                                0.80f, 0.92f, 0.65f, 0.82f, 0.50f, 0.38f, 0.68f, 0.48f,
+                                0.76f, 0.56f, 0.40f, 0.62f, 0.30f, 0.46f, 0.35f, 0.28f,
+                            )
+                            bars.forEachIndexed { idx, h ->
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height((16 * h).dp)
+                                        .clip(RoundedCornerShape(1.5.dp))
+                                        .background(if (idx < 9) animatedPrimary else Color.White.copy(alpha = 0.22f)),
                                 )
                             }
                         }
                     }
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Real Song Metadata Row: Title, Artist, Heart (Like), Add to Playlist (+), More (3-dots)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Legends Never Die",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = Color.White,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "League of Legends, Against The Current",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 11.sp,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = Color.White.copy(alpha = 0.65f),
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = BitChordIcons.HeartFilled,
-                        contentDescription = null,
-                        tint = activePrimary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            // Real Lyrics Teaser Snippet: "When the world is callin' you >"
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "\"When the world is callin' you\"",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontStyle = FontStyle.Italic,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = Color.White.copy(alpha = 0.85f),
-                    )
-                    Text(
-                        text = "›",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = activePrimary,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Accurate Thin Scrubber with 140K OPUS Audio Badge & Timestamps
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Scrubber Track
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(1.5.dp))
-                        .background(Color.White.copy(alpha = 0.20f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.22f)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(1.5.dp))
-                            .background(activePrimary),
-                    )
+                    PlayerWaveStyle.AURORA_SILK -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color.White.copy(alpha = 0.14f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.42f)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Brush.horizontalGradient(listOf(activeSecondary, animatedPrimary, Color.White))),
+                            )
+                        }
+                    }
+                    PlayerWaveStyle.OG_WAVE -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(1.5.dp))
+                                .background(Color.White.copy(alpha = 0.22f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.42f)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(1.5.dp))
+                                    .background(animatedPrimary),
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(6.dp))
 
-                // Timestamps and Audio Badge Row
+                // Technical badge respects `showNerdStats`
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "0:17",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = Color.White.copy(alpha = 0.65f),
+                        text = "1:24",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = fontFamily, fontSize = 9.5.sp),
+                        color = subtextColor,
                     )
+                    if (showNerdStats) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                text = "FLAC • 24-bit • 48 kHz",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = fontFamily,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = Color.White.copy(alpha = 0.88f),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "-2:18",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = fontFamily, fontSize = 9.5.sp),
+                        color = subtextColor,
+                    )
+                }
 
-                    // Audio Fidelity Badge
+                Spacer(Modifier.height(8.dp))
+
+                // Transport Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    Icon(
+                        imageVector = BitChordIcons.PlayerShuffle,
+                        contentDescription = null,
+                        tint = animatedPrimary.copy(alpha = 0.85f),
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = null,
+                        tint = textColor,
+                        modifier = Modifier.size(22.dp),
+                    )
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .border(0.5.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .size(40.dp)
+                            .shadow(8.dp, CircleShape, spotColor = animatedPrimary)
+                            .clip(CircleShape)
+                            .background(animatedPrimary),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = "140K OPUS",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp,
-                            ),
-                            color = Color.White.copy(alpha = 0.85f),
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
-
-                    Text(
-                        text = "-3:37",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = Color.White.copy(alpha = 0.65f),
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Transport Buttons: Rewind (<<), Accent-filled Play Circle, Fast-Forward (>>)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.FastRewind,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(28.dp),
-                )
-
-                Spacer(Modifier.width(28.dp))
-
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .shadow(
-                            elevation = 14.dp,
-                            shape = CircleShape,
-                            spotColor = activePrimary,
-                            ambientColor = activePrimary.copy(alpha = 0.5f),
-                        )
-                        .clip(CircleShape)
-                        .background(activePrimary),
-                    contentAlignment = Alignment.Center,
-                ) {
                     Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
+                        imageVector = Icons.Rounded.SkipNext,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(30.dp),
+                        tint = textColor,
+                        modifier = Modifier.size(22.dp),
                     )
-                }
-
-                Spacer(Modifier.width(28.dp))
-
-                Icon(
-                    imageVector = Icons.Rounded.FastForward,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Bottom Frosted Capsule Deck: 4 Icons + "Phone Speaker"
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    // Lyrics bubble
                     Icon(
-                        imageVector = BitChordIcons.LyricsQuote,
+                        imageVector = BitChordIcons.PlayerRepeatOne,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(18.dp),
-                    )
-
-                    // Headphones
-                    Icon(
-                        imageVector = Icons.Rounded.Headphones,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(18.dp),
-                    )
-
-                    // Phone Speaker caption
-                    Text(
-                        text = "Phone Speaker",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = Color.White.copy(alpha = 0.85f),
-                    )
-
-                    // Profile / Party
-                    Icon(
-                        imageVector = Icons.Rounded.Person,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(18.dp),
-                    )
-
-                    // Queue list
-                    Icon(
-                        imageVector = BitChordIcons.Queue,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(18.dp),
+                        tint = subtextColor,
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }

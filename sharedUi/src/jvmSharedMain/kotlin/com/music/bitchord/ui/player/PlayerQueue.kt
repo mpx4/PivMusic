@@ -1,3 +1,14 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.player
 
 import com.music.bitchord.sharedui.resources.*
@@ -35,11 +46,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
+import com.music.bitchord.data.model.formatEpisodeRemainingText
+import com.music.bitchord.data.model.isSpokenWord
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -84,6 +97,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Velocity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.icons.BitChordIcons
@@ -274,10 +288,9 @@ internal fun InlineQueue(
     val onRemoveTrack: (QueueTrack) -> Unit = { track ->
         pendingDismissedKeys = pendingDismissedKeys + track.key
 
-        val rawIndex = queue.indexOfFirst { qSong ->
-            (track.song.queueEntryId != null && qSong.queueEntryId == track.song.queueEntryId) ||
-            (qSong.videoId == track.song.videoId && qSong.title == track.song.title)
-        }.takeIf { it != -1 } ?: track.timelineIndex
+        val rawIndex = track.song.queueEntryId?.let { id ->
+            queue.indexOfFirst { it.queueEntryId == id }.takeIf { it >= 0 }
+        } ?: track.timelineIndex
 
         val allQueueTracks = tracks.history + listOfNotNull(tracks.nowPlaying) + tracks.user + tracks.context + tracks.autoplay
         val pendingAhead = allQueueTracks.count { other ->
@@ -339,6 +352,7 @@ internal fun InlineQueue(
             if (tracks.user.isNotEmpty()) {
                 QueueClearButton(MaterialTheme.typography.titleMedium, controlsLocked, onClear)
             }
+            QueueActionsPill(canSave = nowPlaying != null, locked = controlsLocked)
         }
         Spacer(Modifier.height(4.dp))
         Box(
@@ -393,6 +407,7 @@ internal fun InlineQueue(
                             locked = controlsLocked,
                             modifier = queueMotion(),
                         )
+                        AutomixQueueLink(controlsLocked)
                     }
                 }
                 if (visibleUser.isNotEmpty()) {
@@ -809,7 +824,7 @@ private fun QueueSwipeBackground(
     ) {
         if (direction == SwipeToDismissBoxValue.StartToEnd) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                imageVector = BitChordIcons.PlayNext,
                 contentDescription = "Play Next",
                 tint = Color.White,
                 modifier = Modifier.size(24.dp),
@@ -847,6 +862,21 @@ private fun InlineQueueRow(
     onDragEnd: () -> Unit = {},
 ) {
     val enableSwipe = !locked && !lifted && !isCurrent
+    val episodePlayedMap by PlayerPlatform.host.episodePlayedPercent.collectAsStateWithLifecycle()
+    val episodePosMap by PlayerPlatform.host.episodePositionMs.collectAsStateWithLifecycle()
+    val isEpisodeItem = song.isSpokenWord || (episodePlayedMap[song.videoId] ?: 0) > 0
+    val playedPct = if (isEpisodeItem) {
+        maxOf(song.episode?.playedPercent ?: 0, episodePlayedMap[song.videoId] ?: 0).coerceIn(0, 100)
+    } else {
+        0
+    }
+    val remainingCue = remember(song, playedPct, episodePosMap[song.videoId]) {
+        if (playedPct >= 95) {
+            "Played"
+        } else {
+            song.formatEpisodeRemainingText(playedPct, episodePosMap[song.videoId])
+        }
+    }
 
     @Composable
     fun RowContent(contentModifier: Modifier) {
@@ -861,15 +891,36 @@ private fun InlineQueueRow(
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AsyncImage(
-                model = rememberRemoteArtworkUrl(song),
-                contentDescription = null,
+            Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .thumbnailBorder(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.08f)),
-            )
+                    .clip(RoundedCornerShape(6.dp)),
+            ) {
+                AsyncImage(
+                    model = rememberRemoteArtworkUrl(song),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .thumbnailBorder(RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = 0.08f)),
+                )
+                if (playedPct > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((playedPct / 100f).coerceIn(0.03f, 1f))
+                                .height(2.5.dp)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 ExplicitSongTitle(
@@ -877,13 +928,32 @@ private fun InlineQueueRow(
                     style = MaterialTheme.typography.titleMedium,
                     color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.92f),
                 )
-                Text(
-                    text = song.artist,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.55f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val subtitleText = if (remainingCue != null && playedPct < 95 && song.artist.isNotBlank()) {
+                    "${song.artist} · $remainingCue"
+                } else if (remainingCue != null && playedPct >= 95 && song.artist.isNotBlank()) {
+                    "${song.artist} · Played"
+                } else {
+                    remainingCue ?: song.artist
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (playedPct >= 95) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Played",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .size(12.dp),
+                        )
+                    }
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.55f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             if (isCurrent) {
                 Icon(

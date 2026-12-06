@@ -1,3 +1,13 @@
+/*
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.theme
 
 import android.os.Build
@@ -11,6 +21,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -20,21 +31,21 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import com.music.bitchord.data.settings.AppSettings
-import com.music.bitchord.data.settings.PivMusicPalette
+import com.music.bitchord.data.settings.ChordPlayPalette
 
 /**
- * Extended tactile and atmospheric colors for the PivMusic Modern design system.
+ * Extended tactile and atmospheric colors for the ChordPlay Modern design system.
  */
 @Immutable
-data class PivMusicExtendedColors(
+data class ChordPlayExtendedColors(
     val glow: Color,
     val surfaceGlass: Color,
     val borderHighlight: Color,
     val isAtmosphericDark: Boolean,
 )
 
-val LocalPivMusicExtendedColors = staticCompositionLocalOf {
-    PivMusicExtendedColors(
+val LocalChordPlayExtendedColors = staticCompositionLocalOf {
+    ChordPlayExtendedColors(
         glow = Color(0xFF00D2D3),
         surfaceGlass = Color(0xFF141622),
         borderHighlight = Color.White.copy(alpha = 0.08f),
@@ -45,7 +56,7 @@ val LocalPivMusicExtendedColors = staticCompositionLocalOf {
 // -------------------------------------------------------------------------
 // 0. CHORDPLAY CRIMSON (App Launcher Icon Signature)
 // -------------------------------------------------------------------------
-val PivMusicCrimsonDarkColors = darkColorScheme(
+val ChordPlayCrimsonDarkColors = darkColorScheme(
     primary = Color(0xFFFD3F69),
     onPrimary = Color.White,
     primaryContainer = Color(0xFF38101C),
@@ -66,7 +77,7 @@ val PivMusicCrimsonDarkColors = darkColorScheme(
     outlineVariant = Color(0xFF2D1520),
 )
 
-val PivMusicCrimsonLightColors = lightColorScheme(
+val ChordPlayCrimsonLightColors = lightColorScheme(
     primary = Color(0xFFD60237),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFFD9E2),
@@ -270,30 +281,39 @@ val MonochromeLightColors = lightColorScheme(
 // -------------------------------------------------------------------------
 // Modern Elevated Typography
 // -------------------------------------------------------------------------
-val PivMusicTypography = Typography(
-    displayLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 34.sp, letterSpacing = 0.sp),
-    headlineLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 28.sp, letterSpacing = (-0.2).sp),
-    headlineMedium = TextStyle(fontWeight = FontWeight.W700, fontSize = 22.sp, letterSpacing = 0.sp),
-    titleLarge = TextStyle(fontWeight = FontWeight.W700, fontSize = 20.sp, letterSpacing = 0.sp),
-    titleMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 16.sp, letterSpacing = 0.1.sp),
-    bodyLarge = TextStyle(fontWeight = FontWeight.W400, fontSize = 16.sp, letterSpacing = 0.2.sp),
-    bodyMedium = TextStyle(fontWeight = FontWeight.W400, fontSize = 14.sp, letterSpacing = 0.2.sp),
-    labelLarge = TextStyle(fontWeight = FontWeight.W600, fontSize = 13.sp, letterSpacing = 0.4.sp),
-    labelMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 12.sp, letterSpacing = 0.3.sp),
-    labelSmall = TextStyle(fontWeight = FontWeight.W600, fontSize = 11.sp, letterSpacing = 0.3.sp),
-).withFamily(SFProDisplay)
+fun chordPlayTypography(family: androidx.compose.ui.text.font.FontFamily = SFProDisplay) = Typography(
+    displayLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 34.sp, letterSpacing = (-0.8).sp),
+    displayMedium = TextStyle(fontWeight = FontWeight.W800, fontSize = 28.sp, letterSpacing = (-0.6).sp),
+    displaySmall = TextStyle(fontWeight = FontWeight.W700, fontSize = 24.sp, letterSpacing = (-0.5).sp),
+    headlineLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 30.sp, letterSpacing = (-0.7).sp),
+    headlineMedium = TextStyle(fontWeight = FontWeight.W700, fontSize = 22.sp, letterSpacing = (-0.45).sp),
+    headlineSmall = TextStyle(fontWeight = FontWeight.W700, fontSize = 18.sp, letterSpacing = (-0.3).sp),
+    titleLarge = TextStyle(fontWeight = FontWeight.W700, fontSize = 20.sp, letterSpacing = (-0.35).sp),
+    titleMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 16.sp, letterSpacing = (-0.2).sp),
+    titleSmall = TextStyle(fontWeight = FontWeight.W600, fontSize = 14.sp, letterSpacing = (-0.15).sp),
+    bodyLarge = TextStyle(fontWeight = FontWeight.W400, fontSize = 16.sp, letterSpacing = (-0.1).sp),
+    bodyMedium = TextStyle(fontWeight = FontWeight.W400, fontSize = 14.sp, letterSpacing = (-0.1).sp),
+    bodySmall = TextStyle(fontWeight = FontWeight.W400, fontSize = 12.sp, letterSpacing = 0.sp),
+    labelLarge = TextStyle(fontWeight = FontWeight.W600, fontSize = 13.sp, letterSpacing = (-0.1).sp),
+    labelMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 12.sp, letterSpacing = 0.sp),
+    labelSmall = TextStyle(fontWeight = FontWeight.W600, fontSize = 11.sp, letterSpacing = 0.sp),
+).withFamily(family)
+
+val ChordPlayTypography = chordPlayTypography()
 
 /**
- * PivMusic Modern design system theme provider.
+ * ChordPlay Modern design system theme provider.
  * Renders atmospheric surfaces, luminous accents, and tactile design elements.
  */
 @Composable
-fun PivMusicTheme(
+fun ChordPlayTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    palette: PivMusicPalette = PivMusicPalette.DYNAMIC_ARTWORK,
+    palette: ChordPlayPalette = ChordPlayPalette.DYNAMIC_ARTWORK,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val amoledDarkMode by AppSettings.amoledDarkMode.collectAsStateWithLifecycle()
+    val appFontChoice by AppSettings.appFontChoice.collectAsStateWithLifecycle()
     val activeArtworkUrl by AppSettings.activeTrackArtworkUrl.collectAsStateWithLifecycle()
     val customPalettes by AppSettings.customPalettes.collectAsStateWithLifecycle()
     val activeCustomPaletteId by AppSettings.activeCustomPaletteId.collectAsStateWithLifecycle()
@@ -301,7 +321,7 @@ fun PivMusicTheme(
         customPalettes.firstOrNull { it.id == id }
     }
 
-    val dynamicArtworkPalette = if (activeCustomPalette == null && palette == PivMusicPalette.DYNAMIC_ARTWORK) {
+    val dynamicArtworkPalette = if (activeCustomPalette == null && palette == ChordPlayPalette.DYNAMIC_ARTWORK) {
         rememberArtworkPalette(imageUrl = activeArtworkUrl, dark = darkTheme)
     } else null
 
@@ -356,7 +376,7 @@ fun PivMusicTheme(
                 )
             }
         }
-        palette == PivMusicPalette.DYNAMIC_ARTWORK && dynamicArtworkPalette != null -> {
+        palette == ChordPlayPalette.DYNAMIC_ARTWORK && dynamicArtworkPalette != null -> {
             if (darkTheme) {
                 darkColorScheme(
                     primary = dynamicArtworkPalette.accent,
@@ -400,13 +420,13 @@ fun PivMusicTheme(
             }
         }
         else -> when (palette) {
-            PivMusicPalette.CHORDPLAY_CRIMSON, PivMusicPalette.DYNAMIC_ARTWORK ->
-                if (darkTheme) PivMusicCrimsonDarkColors else PivMusicCrimsonLightColors
-            PivMusicPalette.ELECTRIC_VIOLET -> if (darkTheme) ElectricVioletDarkColors else ElectricVioletLightColors
-            PivMusicPalette.SUNSET_AMBER -> if (darkTheme) SunsetAmberDarkColors else SunsetAmberLightColors
-            PivMusicPalette.EMERALD_NOIR -> if (darkTheme) EmeraldNoirDarkColors else EmeraldNoirLightColors
-            PivMusicPalette.MONOCHROME -> if (darkTheme) MonochromeDarkColors else MonochromeLightColors
-            PivMusicPalette.DYNAMIC_MONET -> {
+            ChordPlayPalette.CHORDPLAY_CRIMSON, ChordPlayPalette.DYNAMIC_ARTWORK ->
+                if (darkTheme) ChordPlayCrimsonDarkColors else ChordPlayCrimsonLightColors
+            ChordPlayPalette.ELECTRIC_VIOLET -> if (darkTheme) ElectricVioletDarkColors else ElectricVioletLightColors
+            ChordPlayPalette.SUNSET_AMBER -> if (darkTheme) SunsetAmberDarkColors else SunsetAmberLightColors
+            ChordPlayPalette.EMERALD_NOIR -> if (darkTheme) EmeraldNoirDarkColors else EmeraldNoirLightColors
+            ChordPlayPalette.MONOCHROME -> if (darkTheme) MonochromeDarkColors else MonochromeLightColors
+            ChordPlayPalette.DYNAMIC_MONET -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     if (darkTheme) {
                         val dynamic = dynamicDarkColorScheme(context)
@@ -426,7 +446,7 @@ fun PivMusicTheme(
                         )
                     }
                 } else {
-                    if (darkTheme) PivMusicCrimsonDarkColors else PivMusicCrimsonLightColors
+                    if (darkTheme) ChordPlayCrimsonDarkColors else ChordPlayCrimsonLightColors
                 }
             }
         }
@@ -437,15 +457,15 @@ fun PivMusicTheme(
             val primary = Color(activeCustomPalette.primaryHex)
             val secondary = Color(activeCustomPalette.secondaryHex)
             val surf = Color(activeCustomPalette.surfaceHex)
-            PivMusicExtendedColors(
+            ChordPlayExtendedColors(
                 glow = secondary,
                 surfaceGlass = surf.copy(alpha = 0.85f),
                 borderHighlight = primary.copy(alpha = 0.25f),
                 isAtmosphericDark = darkTheme,
             )
         }
-        palette == PivMusicPalette.DYNAMIC_ARTWORK && dynamicArtworkPalette != null -> {
-            PivMusicExtendedColors(
+        palette == ChordPlayPalette.DYNAMIC_ARTWORK && dynamicArtworkPalette != null -> {
+            ChordPlayExtendedColors(
                 glow = dynamicArtworkPalette.accent,
                 surfaceGlass = dynamicArtworkPalette.wash.copy(alpha = 0.85f),
                 borderHighlight = dynamicArtworkPalette.accent.copy(alpha = 0.25f),
@@ -453,37 +473,37 @@ fun PivMusicTheme(
             )
         }
         else -> when (palette) {
-            PivMusicPalette.CHORDPLAY_CRIMSON, PivMusicPalette.DYNAMIC_ARTWORK -> PivMusicExtendedColors(
+            ChordPlayPalette.CHORDPLAY_CRIMSON, ChordPlayPalette.DYNAMIC_ARTWORK -> ChordPlayExtendedColors(
                 glow = Color(0xFFFF2A6D),
                 surfaceGlass = if (darkTheme) Color(0xFF1E1017) else Color(0xFFFAF0F3),
                 borderHighlight = Color(0xFFFD3F69).copy(alpha = 0.22f),
                 isAtmosphericDark = darkTheme,
             )
-            PivMusicPalette.ELECTRIC_VIOLET -> PivMusicExtendedColors(
+            ChordPlayPalette.ELECTRIC_VIOLET -> ChordPlayExtendedColors(
                 glow = Color(0xFF00D2D3),
                 surfaceGlass = if (darkTheme) Color(0xFF141622) else Color(0xFFF0F1FA),
                 borderHighlight = if (darkTheme) Color(0xFF7C4DFF).copy(alpha = 0.20f) else Color(0xFF7C4DFF).copy(alpha = 0.12f),
                 isAtmosphericDark = darkTheme,
             )
-            PivMusicPalette.SUNSET_AMBER -> PivMusicExtendedColors(
+            ChordPlayPalette.SUNSET_AMBER -> ChordPlayExtendedColors(
                 glow = Color(0xFFFF6B6B),
                 surfaceGlass = if (darkTheme) Color(0xFF1A1410) else Color(0xFFFAF2EB),
                 borderHighlight = if (darkTheme) Color(0xFFFF9F43).copy(alpha = 0.20f) else Color(0xFFFF9F43).copy(alpha = 0.12f),
                 isAtmosphericDark = darkTheme,
             )
-            PivMusicPalette.EMERALD_NOIR -> PivMusicExtendedColors(
+            ChordPlayPalette.EMERALD_NOIR -> ChordPlayExtendedColors(
                 glow = Color(0xFF00B0FF),
                 surfaceGlass = if (darkTheme) Color(0xFF0F1D16) else Color(0xFFEBF6F0),
                 borderHighlight = if (darkTheme) Color(0xFF00E676).copy(alpha = 0.20f) else Color(0xFF00E676).copy(alpha = 0.12f),
                 isAtmosphericDark = darkTheme,
             )
-            PivMusicPalette.MONOCHROME -> PivMusicExtendedColors(
+            ChordPlayPalette.MONOCHROME -> ChordPlayExtendedColors(
                 glow = if (darkTheme) Color(0xFFFFFFFF).copy(alpha = 0.45f) else Color(0xFF000000).copy(alpha = 0.25f),
                 surfaceGlass = if (darkTheme) Color(0xFF141416).copy(alpha = 0.88f) else Color(0xFFFAFAFA).copy(alpha = 0.90f),
                 borderHighlight = if (darkTheme) Color(0xFFFFFFFF).copy(alpha = 0.18f) else Color(0xFF000000).copy(alpha = 0.12f),
                 isAtmosphericDark = darkTheme,
             )
-            PivMusicPalette.DYNAMIC_MONET -> PivMusicExtendedColors(
+            ChordPlayPalette.DYNAMIC_MONET -> ChordPlayExtendedColors(
                 glow = colorScheme.secondary,
                 surfaceGlass = colorScheme.surfaceVariant.copy(alpha = 0.75f),
                 borderHighlight = colorScheme.primary.copy(alpha = 0.25f),
@@ -492,12 +512,36 @@ fun PivMusicTheme(
         }
     }
 
+    val effectiveColorScheme = if (darkTheme && amoledDarkMode) {
+        colorScheme.copy(
+            background = Color.Black,
+            surface = Color(0xFF050507),
+            surfaceVariant = Color(0xFF0E0E12),
+            outline = colorScheme.primary.copy(alpha = 0.28f),
+        )
+    } else {
+        colorScheme
+    }
+
+    val effectiveExtendedColors = if (darkTheme && amoledDarkMode) {
+        extendedColors.copy(
+            surfaceGlass = Color(0xFF08080C).copy(alpha = 0.88f),
+            borderHighlight = colorScheme.primary.copy(alpha = 0.24f),
+        )
+    } else {
+        extendedColors
+    }
+
+    val typography = remember(appFontChoice) {
+        chordPlayTypography(fontFamilyFor(appFontChoice))
+    }
+
     CompositionLocalProvider(
-        LocalPivMusicExtendedColors provides extendedColors,
+        LocalChordPlayExtendedColors provides effectiveExtendedColors,
     ) {
         MaterialTheme(
-            colorScheme = colorScheme,
-            typography = PivMusicTypography,
+            colorScheme = effectiveColorScheme,
+            typography = typography,
             content = content,
         )
     }

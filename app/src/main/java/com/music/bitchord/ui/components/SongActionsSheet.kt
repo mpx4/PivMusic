@@ -1,9 +1,21 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.components
 
 import com.music.bitchord.R
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,9 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
@@ -34,6 +43,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Downloading
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -42,12 +52,19 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.outlined.HeartBroken
+import androidx.compose.material.icons.rounded.HeartBroken
 import androidx.compose.material.icons.rounded.PlaylistRemove
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VisibilityOff
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.VideoQuality
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -198,6 +215,10 @@ fun SongActionsSheet(
     presentation: SongActionsPresentation = SongActionsPresentation.Sheet,
 ) {
     var pickingSleepTimer by remember { mutableStateOf(false) }
+    var pickingVideoQuality by remember { mutableStateOf(false) }
+    val currentVideoQuality by AppSettings.videoQuality.collectAsStateWithLifecycle()
+    val mvQuality by com.music.bitchord.ui.player.PlayerPlatform.host.musicVideoQuality.collectAsStateWithLifecycle()
+    val videoQualityText = com.music.bitchord.ui.player.videoQualitySummary(mvQuality, currentVideoQuality)
     val menu = presentation == SongActionsPresentation.Menu
     // Read from the thumbnail the row that opened this sheet was already
     // showing, not a larger copy of it: the tint is a blur and a handful of
@@ -233,7 +254,9 @@ fun SongActionsSheet(
         // a substituted copy, the other for a track held on YouTube's own —
         // and between them they are the whole of the choice, which is why they
         // sit in the same place under the same divider.
-        if (onRollbackToOriginal != null || onUpgradeQuality != null || onToggleAudioVersion != null) {
+        val hasVersionActions = onRollbackToOriginal != null || onUpgradeQuality != null || onToggleAudioVersion != null
+        val showVideoQualityAction = !isAudioVersion || song.isVideo || song.isLive
+        if (hasVersionActions || showVideoQualityAction) {
             (onRollbackToOriginal ?: onUpgradeQuality)?.let {
                 ActionRow(
                     icon = if (onRollbackToOriginal != null) {
@@ -256,14 +279,50 @@ fun SongActionsSheet(
             // Which recording, not which quality — a different question from
             // the row above, so it sits right under it rather than merged
             // into it, but still ahead of the divider both share.
-            onToggleAudioVersion?.let {
+            onToggleAudioVersion?.let { toggleVersion ->
+                val isVideoActive = !isAudioVersion
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = toggleVersion)
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (isVideoActive) Icons.Rounded.Videocam else BitChordIcons.MusicNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.width(18.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.video_version),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = stringResource(if (isAudioVersion) R.string.convert_to_video else R.string.convert_to_audio),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    val switchScheme = MaterialTheme.colorScheme.copy(primary = palette.accent)
+                    MaterialTheme(colorScheme = switchScheme) {
+                        IosSwitch(
+                            checked = isVideoActive,
+                            onCheckedChange = { toggleVersion() },
+                        )
+                    }
+                }
+            }
+            if (showVideoQualityAction) {
                 ActionRow(
-                    icon = if (isAudioVersion) Icons.Rounded.Videocam else BitChordIcons.MusicNote,
-                    label = stringResource(
-                        if (isAudioVersion) R.string.convert_to_video else R.string.convert_to_audio,
-                    ),
+                    icon = Icons.Rounded.HighQuality,
+                    label = "Video Quality • $videoQualityText",
                     accent = palette.accent,
-                    onClick = it,
+                    onClick = { pickingVideoQuality = true },
                 )
             }
             GroupSeparator(palette)
@@ -278,21 +337,21 @@ fun SongActionsSheet(
                 onClick = onToggleLike,
             )
             ActionRow(
-                icon = if (disliked) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
+                icon = if (disliked) Icons.Rounded.HeartBroken else Icons.Outlined.HeartBroken,
                 label = if (disliked) stringResource(R.string.undo_dislike) else stringResource(R.string.dislike),
                 tint = if (disliked) palette.accent else null,
                 accent = palette.accent,
                 onClick = onToggleDislike,
             )
             ActionRow(
-                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                icon = BitChordIcons.PlaylistAdd,
                 label = stringResource(R.string.add_to_playlist),
                 accent = palette.accent,
                 onClick = onAddToPlaylist,
             )
             ActionRow(
                 icon = Icons.Rounded.PushPin,
-                label = if (isSpeedDialPinned) "Unpin from Speed Dial" else "Pin to Speed Dial",
+                label = if (isSpeedDialPinned) stringResource(R.string.unpin_from_your_space) else stringResource(R.string.pin_to_your_space),
                 accent = palette.accent,
                 onClick = {
                     AppSettings.togglePinSpeedDial(
@@ -302,10 +361,45 @@ fun SongActionsSheet(
                             thumbnailUrl = song.thumbnailUrl,
                             videoId = song.videoId,
                             browseId = null,
+                            isVideo = song.isVideo || song.isLive,
+                            isLive = song.isLive,
+                            liveViewersText = song.liveViewersText,
                         )
                     )
                 },
             )
+            if (AppSettings.appDesignStyle.collectAsStateWithLifecycle().value == com.music.bitchord.data.settings.AppDesignStyle.CHORDPLAY) {
+                val songShelfItem = remember(song) {
+                    com.music.bitchord.data.model.ShelfItem(
+                        title = song.title,
+                        subtitle = song.artist,
+                        thumbnailUrl = song.thumbnailUrl,
+                        videoId = song.videoId,
+                        browseId = null,
+                        isVideo = song.isVideo || song.isLive,
+                        isLive = song.isLive,
+                        liveViewersText = song.liveViewersText,
+                    )
+                }
+                val globalShowLabels by AppSettings.speedDialShowLabels.collectAsStateWithLifecycle()
+                val labelOverrides by AppSettings.speedDialLabelOverrides.collectAsStateWithLifecycle()
+                val tileId = song.videoId ?: song.title.trim()
+                val isTileLabelShown = globalShowLabels != (tileId in labelOverrides)
+                if (isSpeedDialPinned) {
+                    ActionRow(
+                        icon = Icons.Rounded.Edit,
+                        label = if (isTileLabelShown) stringResource(R.string.hide_tile_name) else stringResource(R.string.show_tile_name),
+                        accent = palette.accent,
+                        onClick = { AppSettings.toggleSpeedDialTileLabel(songShelfItem) },
+                    )
+                }
+                ActionRow(
+                    icon = Icons.Rounded.VisibilityOff,
+                    label = stringResource(R.string.hide_from_your_space),
+                    accent = palette.accent,
+                    onClick = { AppSettings.hideFromSpeedDial(songShelfItem) },
+                )
+            }
             onRemoveFromPlaylist?.let {
                 ActionRow(
                     icon = Icons.Rounded.PlaylistRemove,
@@ -326,13 +420,13 @@ fun SongActionsSheet(
             onClick = onStartRadio,
         )
         ActionRow(
-            icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+            icon = BitChordIcons.PlayNext,
             label = stringResource(R.string.play_next),
             accent = palette.accent,
             onClick = onPlayNext,
         )
         ActionRow(
-            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+            icon = BitChordIcons.AddToQueue,
             label = stringResource(R.string.add_to_queue),
             accent = palette.accent,
             onClick = onAddToQueue,
@@ -407,6 +501,19 @@ fun SongActionsSheet(
         HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
         rows()
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (pickingVideoQuality) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { pickingVideoQuality = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            com.music.bitchord.ui.player.VideoQualitySheet(
+                hazeState = null,
+                onDismiss = { pickingVideoQuality = false },
+                accentColor = palette.accent,
+            )
+        }
     }
 }
 
@@ -842,12 +949,9 @@ internal fun ActionRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // A context menu reads label-first with the glyph at the far edge;
-        // the sheet keeps the glyph leading, like every other list in the app.
-        if (!menu) {
-            iconView()
-            Spacer(Modifier.width(18.dp))
-        }
+        // Icon leading on the left for all presentation modes (matching iOS & app-wide style)
+        iconView()
+        Spacer(Modifier.width(if (menu) 14.dp else 18.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
@@ -864,10 +968,6 @@ internal fun ActionRow(
                 color = accent.copy(alpha = alpha),
                 maxLines = 1,
             )
-        }
-        if (menu) {
-            Spacer(Modifier.width(14.dp))
-            iconView()
         }
     }
 }

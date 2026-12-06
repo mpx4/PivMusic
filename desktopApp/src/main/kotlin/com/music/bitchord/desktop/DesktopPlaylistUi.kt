@@ -1,3 +1,14 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.desktop
 
 import androidx.compose.foundation.background
@@ -81,14 +92,14 @@ internal fun DesktopPlaylistDialog(
     var creating by remember { mutableStateOf(song == null) }
     var accountContains by remember(song?.videoId) { mutableStateOf(emptySet<String>()) }
 
-    LaunchedEffect(song?.videoId, accountPlaylists) {
+    LaunchedEffect(song?.videoId) {
         val target = song ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
-            accountPlaylists.forEach { pl ->
-                if (pl.playlistId in accountContains) return@forEach
-                val songs = YtMusicRepository.browseSongs(pl.browseId).getOrNull()?.songs
-                if (songs?.any { it.videoId == target.videoId } == true) {
-                    accountContains = accountContains + pl.playlistId
+            val result = YtMusicRepository.getPlaylistsContainingSong(target.videoId)
+            val containing = result.getOrNull()
+            if (containing != null) {
+                withContext(Dispatchers.Main) {
+                    accountContains = containing + containing.map { it.removePrefix("VL") }
                 }
             }
         }
@@ -145,9 +156,9 @@ internal fun DesktopPlaylistDialog(
                     item(key = "heading:account") { DialogSectionHeading("On your account") }
                     items(account.size, key = { account[it].playlistId }) { index ->
                         val playlist = account[index]
-                        val inAccount = playlist.playlistId in accountContains
+                        val inAccount = playlist.playlistId in accountContains || playlist.playlistId.removePrefix("VL") in accountContains
                         DialogAction(
-                            BitChordIcons.Queue,
+                            BitChordIcons.Playlist,
                             playlist.title,
                             subtitle = playlist.subtitle,
                             enabled = !busy,
@@ -161,7 +172,7 @@ internal fun DesktopPlaylistDialog(
                         val playlist = localPlaylists[index]
                         val inLocal = song != null && playlist.songs.any { it.videoId == song.videoId }
                         DialogAction(
-                            BitChordIcons.Queue,
+                            BitChordIcons.Playlist,
                             playlist.title,
                             subtitle = "${playlist.songs.size} songs",
                             enabled = !busy,

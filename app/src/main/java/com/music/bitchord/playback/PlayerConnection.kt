@@ -1,3 +1,14 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.playback
 
 import android.content.ComponentName
@@ -6,35 +17,48 @@ import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.music.bitchord.data.innertube.StreamResolver
+import com.music.bitchord.data.audiobooks.LibriVox
+import com.music.bitchord.data.podcasts.EpisodeProgress
+import com.music.bitchord.data.podcasts.KnownEpisodes
 import com.music.bitchord.data.model.ArtistRef
+import com.music.bitchord.data.model.EpisodeInfo
 import com.music.bitchord.data.model.NOTIFICATION_ART_PX
 import com.music.bitchord.data.model.PlaybackSourceType
 import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.artworkAt
+import com.music.bitchord.data.model.isEpisode
 import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.data.sources.TrackMatcher
 import com.music.bitchord.download.Downloads
 import com.music.bitchord.ui.rememberIsForeground
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -70,6 +94,10 @@ data class PlayerState(
     val hasNext: Boolean = false,
     /** True while the current item is the replacement installed by a quality upgrade. */
     val isQualityUpgraded: Boolean = false,
+    val isLive: Boolean = false,
+    val isSeekable: Boolean = false,
+    val liveOffsetMs: Long = 0L,
+    val isAtLiveEdge: Boolean = true,
 )
 
 /** Binds to [PlaybackService] for the lifetime of the composition. */
@@ -203,6 +231,8 @@ fun Song.toSongBundle(): Bundle = bundleOf(
     "playbackSourceType" to playbackSourceType?.name,
     "playbackSourceId" to playbackSourceId,
     "isExplicit" to (isExplicit ?: false),
+    "isLive" to isLive,
+    "liveViewersText" to liveViewersText,
     // `bundleOf` has no overload for a list of strings, so the two halves of
     // the credits go in afterwards.
 ).apply {
@@ -223,7 +253,11 @@ fun songFromBundle(b: Bundle): Song = Song(
     isVideo = b.getBoolean("isVideo"),
     isVideoOrigin = b.getBoolean("isVideoOrigin"),
     setVideoId = b.getString("setVideoId"),
-    fromAutoplay = b.getBoolean("fromAutoplay"),
+    queueTier = if (b.getBoolean("fromAutoplay")) {
+        com.music.bitchord.data.model.QueueTier.AUTOPLAY
+    } else {
+        com.music.bitchord.data.model.QueueTier.CONTEXT
+    },
     radioName = b.getString("radioName"),
     localUri = b.getString("localUri"),
     downloadFormat = b.getString("downloadFormat"),
@@ -233,6 +267,8 @@ fun songFromBundle(b: Bundle): Song = Song(
     playbackSourceType = b.getString("playbackSourceType")?.let { runCatching { com.music.bitchord.data.model.PlaybackSourceType.valueOf(it) }.getOrNull() },
     playbackSourceId = b.getString("playbackSourceId"),
     isExplicit = if (b.containsKey("isExplicit")) b.getBoolean("isExplicit") else null,
+    isLive = b.getBoolean("isLive"),
+    liveViewersText = b.getString("liveViewersText"),
 )
 
 /** Flushes the current radio queue to disk before reporting that it started. */
@@ -300,13 +336,15 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
                     queueSnapshot = queueSnapshot.toMutableList().also { it[index] = item.toSong() }
                 }
             }
+            val song = item?.toSong()
+            val liveSnap = readLiveSnapshot(player, song)
             // Synced here too, so seeking while paused or buffering still moves
             // the scrubber (the poll loop only runs on play).
             position.report(player.currentPosition.coerceAtLeast(0L))
             state = state.copy(
-                song = item?.toSong(),
+                song = song,
                 isPlaying = player.isPlaying,
-                durationMs = player.duration.coerceAtLeast(0L),
+                durationMs = liveSnap.durationMs,
                 error = error,
                 isLoading = player.playbackState == Player.STATE_BUFFERING,
                 repeatMode = player.repeatMode,
@@ -316,6 +354,10 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
                 hasNext = player.hasNextMediaItem(),
                 isQualityUpgraded = item?.mediaMetadata?.extras
                     ?.getBoolean(EXTRA_QUALITY_UPGRADED) == true,
+                isLive = liveSnap.isLive,
+                isSeekable = liveSnap.isSeekable,
+                liveOffsetMs = liveSnap.liveOffsetMs,
+                isAtLiveEdge = liveSnap.isAtLiveEdge,
             )
         }
 
@@ -362,15 +404,292 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
     // Nothing is lost by stopping: `sync` above runs on the controller's own
     // events, and the first thing that happens on the way back is a fresh read.
     val foreground = rememberIsForeground()
-    LaunchedEffect(controller, state.isPlaying, foreground) {
-        while (controller != null && state.isPlaying && foreground) {
+    LaunchedEffect(controller, state.isPlaying, state.isLive, foreground) {
+        if (controller == null || !foreground || (!state.isPlaying && !state.isLive)) return@LaunchedEffect
+        val interval = if (state.isPlaying) 500L else 1_000L
+        while (true) {
             position.report(controller.currentPosition.coerceAtLeast(0L))
-            val duration = controller.duration.coerceAtLeast(0L)
-            if (duration != state.durationMs) state = state.copy(durationMs = duration)
-            delay(500)
+            val snap = readLiveSnapshot(controller, state.song)
+            if (snap.durationMs != state.durationMs ||
+                snap.isLive != state.isLive ||
+                snap.isSeekable != state.isSeekable ||
+                snap.liveOffsetMs != state.liveOffsetMs ||
+                snap.isAtLiveEdge != state.isAtLiveEdge
+            ) {
+                state = state.copy(
+                    durationMs = snap.durationMs,
+                    isLive = snap.isLive,
+                    isSeekable = snap.isSeekable,
+                    liveOffsetMs = snap.liveOffsetMs,
+                    isAtLiveEdge = snap.isAtLiveEdge,
+                )
+            }
+            delay(interval)
         }
     }
     return state
+}
+
+internal const val MIN_DVR_SEEKABLE_MS = 60_000L
+internal const val LIVE_EDGE_TOLERANCE_MS = 12_000L
+
+internal data class LiveWindowMetrics(
+    val dvrDurationMs: Long,
+    val isSeekable: Boolean,
+    val behindLiveMs: Long,
+    val isAtLiveEdge: Boolean,
+)
+
+internal fun computeLiveWindowMetrics(
+    isLive: Boolean,
+    rawSeekable: Boolean,
+    rawDurationMs: Long,
+    defaultPositionMs: Long,
+    currentPositionMs: Long,
+): LiveWindowMetrics {
+    if (!isLive) {
+        return LiveWindowMetrics(
+            dvrDurationMs = rawDurationMs.coerceAtLeast(0L),
+            isSeekable = rawSeekable,
+            behindLiveMs = 0L,
+            isAtLiveEdge = true,
+        )
+    }
+    val liveEdgeMs = when {
+        defaultPositionMs > 0L && defaultPositionMs != C.TIME_UNSET -> defaultPositionMs
+        rawDurationMs > 0L && rawDurationMs != C.TIME_UNSET -> rawDurationMs
+        else -> 0L
+    }
+    val hasDvr = rawSeekable && liveEdgeMs >= MIN_DVR_SEEKABLE_MS
+    if (!hasDvr) {
+        return LiveWindowMetrics(
+            dvrDurationMs = 0L,
+            isSeekable = false,
+            behindLiveMs = 0L,
+            isAtLiveEdge = true,
+        )
+    }
+    val behind = (liveEdgeMs - currentPositionMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    val atEdge = behind < LIVE_EDGE_TOLERANCE_MS
+    return LiveWindowMetrics(
+        dvrDurationMs = liveEdgeMs,
+        isSeekable = true,
+        behindLiveMs = if (atEdge) 0L else behind,
+        isAtLiveEdge = atEdge,
+    )
+}
+
+internal fun liveEdgePositionMs(player: Player): Long {
+    val timeline = player.currentTimeline
+    val index = player.currentMediaItemIndex
+    if (!timeline.isEmpty && index in 0 until timeline.windowCount) {
+        val window = timeline.getWindow(index, Timeline.Window())
+        val defPos = window.defaultPositionMs
+        if (defPos > 0L && defPos != C.TIME_UNSET) return defPos
+        val winDur = window.durationMs
+        if (winDur > 0L && winDur != C.TIME_UNSET) return winDur
+    }
+    return player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+}
+
+private data class LiveSnapshot(
+    val durationMs: Long,
+    val isLive: Boolean,
+    val isSeekable: Boolean,
+    val liveOffsetMs: Long,
+    val isAtLiveEdge: Boolean,
+)
+
+private fun readLiveSnapshot(player: Player, song: Song?): LiveSnapshot {
+    val live = song?.isLive == true ||
+        player.isCurrentMediaItemLive ||
+        StreamResolver.isKnownLive(song?.videoId)
+    val timeline = player.currentTimeline
+    val index = player.currentMediaItemIndex
+    var defaultPosMs = C.TIME_UNSET
+    var windowDurMs = C.TIME_UNSET
+    if (!timeline.isEmpty && index in 0 until timeline.windowCount) {
+        val window = timeline.getWindow(index, Timeline.Window())
+        defaultPosMs = window.defaultPositionMs
+        windowDurMs = window.durationMs
+    }
+    val rawDuration = windowDurMs.takeIf { it > 0L && it != C.TIME_UNSET }
+        ?: player.duration.takeIf { it > 0L && it != C.TIME_UNSET }
+        ?: 0L
+    val metrics = computeLiveWindowMetrics(
+        isLive = live,
+        rawSeekable = player.isCurrentMediaItemSeekable,
+        rawDurationMs = rawDuration,
+        defaultPositionMs = defaultPosMs,
+        currentPositionMs = player.currentPosition,
+    )
+    return LiveSnapshot(
+        durationMs = metrics.dvrDurationMs,
+        isLive = live,
+        isSeekable = metrics.isSeekable,
+        liveOffsetMs = metrics.behindLiveMs,
+        isAtLiveEdge = metrics.isAtLiveEdge,
+    )
+}
+
+/**
+ * Per-field snapshot view over [PlayerState]. A composable that reads
+ * [song] or [isPlaying] subscribes only to that derived field instead of
+ * recomposing on every unrelated [PlayerState] copy (buffering, duration, queue).
+ */
+@Stable
+class PlayerReads internal constructor(
+    private val source: State<PlayerState>,
+    /** The playhead. Its identity never changes — see [PlaybackPosition]. */
+    val position: PlaybackPosition,
+) {
+    private fun <T> derived(read: (PlayerState) -> T): State<T> =
+        derivedStateOf(structuralEqualityPolicy()) { read(source.value) }
+
+    val snapshot: PlayerState get() = source.value
+
+    val song: Song? by derived { it.song }
+    val isPlaying: Boolean by derived { it.isPlaying }
+    val durationMs: Long by derived { it.durationMs }
+    val error: String? by derived { it.error }
+    val isLoading: Boolean by derived { it.isLoading }
+    val repeatMode: Int by derived { it.repeatMode }
+    val queue: List<Song> by derived { it.queue }
+    val queueIndex: Int by derived { it.queueIndex }
+    val hasPrevious: Boolean by derived { it.hasPrevious }
+    val hasNext: Boolean by derived { it.hasNext }
+    val isQualityUpgraded: Boolean by derived { it.isQualityUpgraded }
+    val isLive: Boolean by derived { it.isLive }
+    val isSeekable: Boolean by derived { it.isSeekable }
+    val liveOffsetMs: Long by derived { it.liveOffsetMs }
+    val isAtLiveEdge: Boolean by derived { it.isAtLiveEdge }
+}
+
+/**
+ * Mirrors the controller into Compose state, polling position while playing,
+ * and hands it out as [PlayerReads].
+ */
+@Composable
+fun rememberPlayerReads(controller: MediaController?): PlayerReads {
+    val position = remember { PlaybackPosition() }
+    val stateHolder = remember { mutableStateOf(PlayerState(position = position)) }
+    var state by stateHolder
+    val reads = remember { PlayerReads(stateHolder, position) }
+
+    DisposableEffect(controller) {
+        val player = controller ?: return@DisposableEffect onDispose {}
+        var queueSnapshot = emptyList<Song>()
+        var queueChanged = false
+
+        fun sync(
+            error: String? = null,
+            rebuildQueue: Boolean = false,
+            refreshCurrentQueueItem: Boolean = false,
+        ) {
+            val item = player.currentMediaItem
+            if (rebuildQueue) {
+                queueSnapshot = (0 until player.mediaItemCount)
+                    .map { player.getMediaItemAt(it).toSong() }
+            } else if (refreshCurrentQueueItem && item != null) {
+                val index = player.currentMediaItemIndex
+                val refreshed = item.toSong()
+                if (index in queueSnapshot.indices && queueSnapshot[index] != refreshed) {
+                    queueSnapshot = queueSnapshot.toMutableList().also { it[index] = refreshed }
+                }
+            }
+            val song = item?.toSong()
+            val liveSnap = readLiveSnapshot(player, song)
+            position.report(player.currentPosition.coerceAtLeast(0L))
+            state = state.copy(
+                song = song,
+                isPlaying = player.isPlaying,
+                durationMs = liveSnap.durationMs,
+                error = error,
+                isLoading = player.playbackState == Player.STATE_BUFFERING,
+                repeatMode = player.repeatMode,
+                queue = queueSnapshot,
+                queueIndex = player.currentMediaItemIndex,
+                hasPrevious = player.hasPreviousMediaItem(),
+                hasNext = player.hasNextMediaItem(),
+                isQualityUpgraded = item?.mediaMetadata?.extras
+                    ?.getBoolean(EXTRA_QUALITY_UPGRADED) == true,
+                isLive = liveSnap.isLive,
+                isSeekable = liveSnap.isSeekable,
+                liveOffsetMs = liveSnap.liveOffsetMs,
+                isAtLiveEdge = liveSnap.isAtLiveEdge,
+            )
+        }
+
+        val listener = object : Player.Listener {
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED ||
+                    timeline.windowCount != queueSnapshot.size
+                ) {
+                    queueChanged = true
+                }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                position.seeks++
+            }
+
+            override fun onEvents(p: Player, events: Player.Events) = sync(
+                error = state.error,
+                rebuildQueue = queueChanged.also { queueChanged = false },
+                refreshCurrentQueueItem = events.contains(Player.EVENT_MEDIA_METADATA_CHANGED),
+            )
+
+            override fun onPlayerErrorChanged(error: androidx.media3.common.PlaybackException?) {
+                sync(error?.let { "Playback failed: ${it.errorCodeName}" })
+            }
+        }
+        player.addListener(listener)
+        sync(rebuildQueue = true)
+        onDispose { player.removeListener(listener) }
+    }
+
+    val foreground = rememberIsForeground()
+    LaunchedEffect(controller, foreground) {
+        if (controller == null || !foreground) return@LaunchedEffect
+        snapshotFlow { state.isPlaying to state.isLive }.collectLatest { (playing, live) ->
+            if (!playing && !live) return@collectLatest
+            val interval = if (playing) 500L else 1_000L
+            while (true) {
+                position.report(controller.currentPosition.coerceAtLeast(0L))
+                val snap = readLiveSnapshot(controller, state.song)
+                if (snap.durationMs != state.durationMs ||
+                    snap.isLive != state.isLive ||
+                    snap.isSeekable != state.isSeekable ||
+                    snap.liveOffsetMs != state.liveOffsetMs ||
+                    snap.isAtLiveEdge != state.isAtLiveEdge
+                ) {
+                    state = state.copy(
+                        durationMs = snap.durationMs,
+                        isLive = snap.isLive,
+                        isSeekable = snap.isSeekable,
+                        liveOffsetMs = snap.liveOffsetMs,
+                        isAtLiveEdge = snap.isAtLiveEdge,
+                    )
+                }
+                delay(interval)
+            }
+        }
+    }
+    return reads
+}
+
+internal suspend fun pollWhilePlaying(isPlaying: () -> Boolean, intervalMs: Long, tick: () -> Unit) {
+    snapshotFlow(isPlaying).collectLatest { playing ->
+        if (!playing) return@collectLatest
+        while (true) {
+            tick()
+            delay(intervalMs)
+        }
+    }
 }
 
 /**
@@ -405,6 +724,26 @@ fun MediaItem.toSong() = Song(
     playbackSourceId = mediaMetadata.extras?.getString(EXTRA_PLAYBACK_SOURCE_ID),
     localUri = mediaMetadata.extras?.getString(EXTRA_LOCAL_URI),
     localPath = mediaMetadata.extras?.getString(EXTRA_LOCAL_PATH),
+    isLive = mediaMetadata.extras?.getBoolean(EXTRA_IS_LIVE) == true ||
+        localConfiguration?.uri?.getQueryParameter("live") == "1",
+    liveViewersText = mediaMetadata.extras?.getString(EXTRA_LIVE_VIEWERS),
+    episode = if (mediaMetadata.extras?.getBoolean(EXTRA_IS_EPISODE) == true ||
+        mediaMetadata.mediaType == MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE ||
+        KnownEpisodes.contains(mediaId)
+    ) {
+        EpisodeInfo(
+            description = mediaMetadata.extras?.getString(EXTRA_EPISODE_DESCRIPTION),
+            released = mediaMetadata.extras?.getString(EXTRA_EPISODE_RELEASED),
+            playedPercent = mediaMetadata.extras?.getInt(EXTRA_EPISODE_PLAYED_PERCENT) ?: 0,
+            showId = mediaMetadata.extras?.getString(EXTRA_EPISODE_SHOW_ID),
+            views = mediaMetadata.extras?.getString(EXTRA_EPISODE_VIEWS),
+        )
+    } else {
+        null
+    },
+    isAudiobook = mediaMetadata.extras?.getBoolean(EXTRA_IS_AUDIOBOOK) == true ||
+        mediaMetadata.mediaType == MediaMetadata.MEDIA_TYPE_AUDIO_BOOK ||
+        LibriVox.isChapterId(mediaId),
 )
 
 /** @see Song.fromAutoplay */
@@ -483,6 +822,15 @@ private const val EXTRA_DURATION = "bitchord.durationText"
 private const val EXTRA_EXPLICIT = "bitchord.explicit"
 private const val EXTRA_IS_VIDEO = "bitchord.isVideo"
 private const val EXTRA_VIDEO_ORIGIN = "bitchord.isVideoOrigin"
+internal const val EXTRA_IS_LIVE = "bitchord.isLive"
+internal const val EXTRA_LIVE_VIEWERS = "bitchord.liveViewers"
+private const val EXTRA_IS_EPISODE = "bitchord.isEpisode"
+private const val EXTRA_EPISODE_SHOW_ID = "bitchord.episodeShowId"
+private const val EXTRA_EPISODE_PLAYED_PERCENT = "bitchord.episodePlayedPercent"
+private const val EXTRA_EPISODE_DESCRIPTION = "bitchord.episodeDescription"
+private const val EXTRA_EPISODE_RELEASED = "bitchord.episodeReleased"
+private const val EXTRA_EPISODE_VIEWS = "bitchord.episodeViews"
+private const val EXTRA_IS_AUDIOBOOK = "bitchord.isAudiobook"
 
 /** Set only on the replacement item produced by [QualityUpgrade]. */
 const val EXTRA_QUALITY_UPGRADED = "bitchord.qualityUpgraded"
@@ -491,6 +839,12 @@ const val EXTRA_QUALITY_UPGRADED = "bitchord.qualityUpgraded"
 val MediaItem.isVideoOrigin: Boolean
     get() = mediaMetadata.extras?.getBoolean(EXTRA_VIDEO_ORIGIN) == true ||
         mediaMetadata.extras?.getBoolean(EXTRA_IS_VIDEO) == true
+
+/** Whether this item represents an active/24/7 live broadcast stream. */
+val MediaItem.isLiveItem: Boolean
+    get() = mediaMetadata.extras?.getBoolean(EXTRA_IS_LIVE) == true ||
+        localConfiguration?.uri?.getQueryParameter("live") == "1" ||
+        StreamResolver.isKnownLive(mediaId)
 
 fun MediaController.autoplaySectionStart(): Int = autoplaySectionStart(
     fromAutoplay = (0 until mediaItemCount).map { getMediaItemAt(it).fromAutoplay },
@@ -536,73 +890,61 @@ private fun resolvePlaybackUri(uriString: String, localPath: String?): String {
  * simply omits it and the match is made on title and artist alone, as it was
  * before.
  */
+private fun encodeQueryValue(value: String): String =
+    Uri.encode(value) ?: java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
 private fun Song.matchQuery(): String = buildString {
-    append("&n=").append(Uri.encode(title))
-    append("&a=").append(Uri.encode(artist))
+    append("&n=").append(encodeQueryValue(title))
+    append("&a=").append(encodeQueryValue(artist))
     TrackMatcher.secondsOf(durationText)?.let { append("&d=").append(it) }
-    albumName?.takeIf { it.isNotBlank() }?.let { append("&l=").append(Uri.encode(it)) }
+    albumName?.takeIf { it.isNotBlank() }?.let { append("&l=").append(encodeQueryValue(it)) }
     isExplicit?.let { append("&e=").append(if (it) "1" else "0") }
     // `m` controls source routing, not player policy. A converted catalogue
     // track keeps [isVideoOrigin] for AutoMix, but is intentionally audio here
     // so the normal source-quality upgrade path can improve it.
-    if (isVideo) append("&m=1")
+    if (isVideo || isLive) append("&m=1")
+    if (isLive) append("&live=1")
+}
+
+internal fun Song.playbackUriString(offlineUri: String? = null): String {
+    val effectiveOfflineUri = if (isLive) null else offlineUri
+    if (effectiveOfflineUri != null) return effectiveOfflineUri
+    val sourceTrack = SourceRegistry.parseTrackKey(videoId)
+    return when {
+        videoId.startsWith("content://") || videoId.startsWith("file://") -> videoId
+        LibriVox.isChapterId(videoId) -> "bitchord://watch?v=${encodeQueryValue(videoId)}"
+        isLive -> "bitchord://watch?v=$videoId${matchQuery()}"
+        sourceTrack != null -> SourceRegistry.trackUri(sourceTrack.first, sourceTrack.second)
+            .let { "$it${matchQuery()}" }
+        OriginalVersion.isPinned(videoId) -> directYouTubeUri()
+        else -> "bitchord://watch?v=$videoId${matchQuery()}"
+    }
+}
+
+internal fun Song.playbackMimeType(offlineUri: String? = null): String? {
+    val effectiveOfflineUri = if (isLive) null else offlineUri
+    return if (isLive && effectiveOfflineUri == null) MimeTypes.APPLICATION_M3U8 else null
 }
 
 fun Song.toMediaItem(): MediaItem {
-    val sourceTrack = SourceRegistry.parseTrackKey(videoId)
-    // A row from search or a playlist carries no file of its own, but the track
-    // may still be on disk from a download — see [Downloads.saved].
-    //
-    // Answered *here*, where the item is built, rather than in the player's
-    // stream resolver, because everything downstream decides what to do by the
-    // scheme the item arrives with: [AudioCache.playbackFactory] sends file and
-    // content URIs past the disk cache instead of writing a second copy of
-    // them, and DefaultDataSource picks ContentDataSource off the same scheme.
-    // A local URI substituted further down lands inside the half of the chain
-    // that only speaks HTTP, where OkHttp rejects it as a malformed URL — which
-    // is what a downloaded track played from search used to do, four times over,
-    // before giving up.
-    //
-    // Both halves are checked, not just the record: a claim about a folder this
-    // app does not own — see [Downloads] — outlives the file it names whenever
-    // one is deleted from a file manager, and trusting either unchecked sent the
-    // player a `file://` uri to a path that had simply stopped existing.
-    //
-    // [localUri] needs it just as much as the lookup does, and for a reason that
-    // is easy to miss: it is not only set from a folder read that just verified
-    // the file. It also round-trips off the player's own item through
-    // [MediaItem.toSong], so an item waiting in the live queue can carry a URI
-    // that has become stale since it was created. Checking only the lookup
-    // leaves that path unguarded.
-    val offlineUri = localUri?.takeUnless(Downloads::isMissingLocalFile)
-        ?: Downloads.verifiedSavedUri(videoId)
-    val uriString = offlineUri ?: when {
-        videoId.startsWith("content://") || videoId.startsWith("file://") -> videoId
-        // Title, artist and runtime ride along in the URI because they are what
-        // a cross-source match is made on, and the resolver runs on ExoPlayer's
-        // loader thread with nothing but a DataSpec in hand — see
-        // [SourceResolver.resolve]. Read-ahead resolves tracks that aren't the
-        // current item, so reaching back for the session's metadata isn't an
-        // option either.
-        sourceTrack != null -> SourceRegistry.trackUri(sourceTrack.first, sourceTrack.second)
-            .let { "$it${matchQuery()}" }
-        // A track the listener reverted by hand stays reverted — see
-        // [OriginalVersion]. Applied here rather than at the one menu that
-        // reverts, because "stays" has to mean the next queue entry built for
-        // this song too: another play from a list, a restored queue, Android
-        // Auto. Everything downstream reads the item's URI and nothing reads
-        // the preference, so this is the only place it has to be said.
-        OriginalVersion.isPinned(videoId) -> directYouTubeUri()
-        // The same three fields, for the same reason, on the YouTube path: a
-        // source ranked above YouTube gets offered this track before YouTube
-        // resolves it — see [SourceResolver.substituteForYouTube] — and that
-        // match is made on them, which the loader thread has no other way to
-        // reach.
-        else -> "bitchord://watch?v=$videoId${matchQuery()}"
+    val isKnownEpisode = episode != null || KnownEpisodes.contains(videoId)
+    if (episode != null) KnownEpisodes.add(videoId)
+    val offlineUri = if (isLive) {
+        null
+    } else {
+        localUri?.takeUnless(Downloads::isMissingLocalFile)
+            ?: Downloads.verifiedSavedUri(videoId)
     }
+    val uriString = playbackUriString(offlineUri)
+    val mimeType = playbackMimeType(offlineUri)
     return MediaItem.Builder()
         .setMediaId(videoId)
         .setUri(resolvePlaybackUri(uriString, localPath))
+        .apply {
+            if (mimeType != null) {
+                setMimeType(mimeType)
+            }
+        }
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(title)
@@ -624,7 +966,13 @@ fun Song.toMediaItem(): MediaItem {
             // System media surfaces (One UI's Now Bar, Android Auto, Assistant)
             // classify a session by its media type; untyped sessions get treated
             // as generic audio and lose the music-specific card.
-            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setMediaType(
+                when {
+                    isAudiobook -> MediaMetadata.MEDIA_TYPE_AUDIO_BOOK
+                    isKnownEpisode -> MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE
+                    else -> MediaMetadata.MEDIA_TYPE_MUSIC
+                },
+            )
             .setIsPlayable(true)
             .setIsBrowsable(false)
             // What a queue entry has to carry about itself: which section of
@@ -646,7 +994,9 @@ fun Song.toMediaItem(): MediaItem {
                 if (queueTier != QueueTier.CONTEXT || queueEntryId != null || fromAutoplay ||
                     offlineUri != null || durationText != null ||
                     artistId != null || albumId != null || setVideoId != null ||
-                    isExplicit != null || isVideo || isVideoOrigin || radioName != null ||
+                    isExplicit != null || isVideo || isVideoOrigin || isLive ||
+                    liveViewersText != null || radioName != null ||
+                    isKnownEpisode || isAudiobook ||
                     playbackSource != null || playbackSourceType != null || playbackSourceId != null
                 ) {
                     setExtras(
@@ -667,6 +1017,15 @@ fun Song.toMediaItem(): MediaItem {
                             EXTRA_EXPLICIT to isExplicit,
                             EXTRA_IS_VIDEO to isVideo,
                             EXTRA_VIDEO_ORIGIN to isVideoOrigin,
+                            EXTRA_IS_LIVE to isLive,
+                            EXTRA_LIVE_VIEWERS to liveViewersText,
+                            EXTRA_IS_EPISODE to isKnownEpisode,
+                            EXTRA_EPISODE_SHOW_ID to episode?.showId,
+                            EXTRA_EPISODE_PLAYED_PERCENT to (episode?.playedPercent ?: 0),
+                            EXTRA_EPISODE_DESCRIPTION to episode?.description,
+                            EXTRA_EPISODE_RELEASED to episode?.released,
+                            EXTRA_EPISODE_VIEWS to episode?.views,
+                            EXTRA_IS_AUDIOBOOK to isAudiobook,
                         ),
                     )
                 }
@@ -776,7 +1135,35 @@ suspend fun MediaController.playSongs(songs: List<Song>, startIndex: Int) {
         }
         queue.map { it.toMediaItem() }
     }
-    setMediaItems(items, queueStartIndex(startIndex, items.size, shuffled), 0L)
+    val targetSong = songs.getOrNull(startIndex)
+    val startPos = when {
+        targetSong == null -> 0L
+        targetSong.isLive -> C.TIME_UNSET
+        targetSong.isEpisode || KnownEpisodes.contains(targetSong.videoId) -> {
+            EpisodeProgress.know(listOf(targetSong.videoId))
+            KnownEpisodes.add(targetSong.videoId)
+            EpisodeProgress.fallbackResumeMs(targetSong)
+        }
+        else -> 0L
+    }
+    setMediaItems(items, queueStartIndex(startIndex, items.size, shuffled), startPos)
+    prepare()
+    play()
+}
+
+/**
+ * Replaces the queue with 24/7 Live Stations without shuffling so Next/Previous
+ * surf sequentially between live channels and playback starts directly at the live edge.
+ */
+suspend fun MediaController.playLiveStations(stations: List<Song>, startIndex: Int) {
+    if (stations.isEmpty()) return
+    val clamped = startIndex.coerceIn(stations.indices)
+    val items = withContext(Dispatchers.Default) {
+        stations.map { station ->
+            station.copy(isLive = true, isVideo = true).toMediaItem()
+        }
+    }
+    setMediaItems(items, clamped, C.TIME_UNSET)
     prepare()
     play()
 }

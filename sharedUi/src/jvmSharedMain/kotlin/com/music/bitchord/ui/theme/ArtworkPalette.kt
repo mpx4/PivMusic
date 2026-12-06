@@ -1,3 +1,14 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.theme
 
 import androidx.compose.animation.animateColorAsState
@@ -118,27 +129,27 @@ fun rememberArtworkPalette(
     // front of a surface that could already be right.
     val knownUpFront = remember(imageUrl) { decoded != null }
 
-    val target = effectiveSeed?.toPalette(dark) ?: if (dark) {
-        ArtworkPalette(
-            background = Color(0xFF0D0D0F),
-            wash = Color(0xFF141416),
-            elevated = Color(0xFF1E1E22),
-            accent = Color(0xFFFF334B),
-            onBackground = Color(0xFFF2F2F2),
-            onBackgroundVariant = Color(0xFFA0A0AB),
-            divider = Color(0x26FFFFFF),
-        )
-    } else {
-        ArtworkPalette(
-            background = Color(0xFFF8F9FA),
-            wash = Color(0xFFFFFFFF),
-            elevated = Color(0xFFECEFF1),
-            accent = Color(0xFFE50914),
-            onBackground = Color(0xFF191C1E),
-            onBackgroundVariant = Color(0xFF49454F),
-            divider = Color(0x1F000000),
-        )
-    }
+    val darkFallback = ArtworkPalette(
+        background = Color(0xFF0F080B),
+        wash = Color(0xFF160D12),
+        elevated = Color(0xFF26141D),
+        accent = Color(0xFFFD3F69),
+        onBackground = Color(0xFFFCE0E8),
+        onBackgroundVariant = Color(0xFFE2B6C3),
+        divider = Color.White.copy(alpha = 0.08f),
+    )
+    val lightFallback = ArtworkPalette(
+        background = Color(0xFFFFF8F9),
+        wash = Color(0xFFFFFFFF),
+        elevated = Color(0xFFFCE0E8),
+        accent = Color(0xFFD60237),
+        onBackground = Color(0xFF22191C),
+        onBackgroundVariant = Color(0xFF554148),
+        divider = Color(0xFFD3BEC5),
+    )
+    val defaultFallback = if (dark) darkFallback else lightFallback
+
+    val target = effectiveSeed?.toPalette(dark) ?: defaultFallback
 
     val spec: AnimationSpec<Color> = if (reduceAnimation || knownUpFront) {
         snap()
@@ -168,6 +179,15 @@ fun rememberArtworkTopBandLuminance(
     artPx: Int = CARD_ART_PX,
 ): Float? = rememberArtworkSeed(imageUrl, artPx)?.topBandLuminance
 
+/**
+ * Returns the cached dominant swatch color of [imageUrl], or null while decoding.
+ */
+@Composable
+fun rememberArtworkDominant(
+    imageUrl: String?,
+    artPx: Int = CARD_ART_PX,
+): Color? = rememberArtworkSeed(imageUrl, artPx)?.dominant
+
 @Composable
 private fun rememberArtworkSeed(imageUrl: String?, artPx: Int): Seed? {
     val context = LocalPlatformContext.current
@@ -175,14 +195,24 @@ private fun rememberArtworkSeed(imageUrl: String?, artPx: Int): Seed? {
 
     LaunchedEffect(imageUrl, artPx) {
         if (imageUrl == null || seed != null) return@LaunchedEffect
+        val candidateUrl = imageUrl.artworkAt(artPx) ?: imageUrl
         val request = ImageRequest.Builder(context)
-            .data(imageUrl.artworkAt(artPx))
+            .data(candidateUrl)
             .size(PALETTE_PX)
             .forPixelAccess()
             .build()
         val result = SingletonImageLoader.get(context).execute(request)
-        val bitmap = (result as? SuccessResult)?.image?.toImageBitmap() ?: return@LaunchedEffect
-        val found = withContext(Dispatchers.Default) { seedOf(bitmap) } ?: return@LaunchedEffect
+        var bitmap = (result as? SuccessResult)?.image?.toImageBitmap()
+        if (bitmap == null && candidateUrl != imageUrl) {
+            val fallbackReq = ImageRequest.Builder(context)
+                .data(imageUrl)
+                .size(PALETTE_PX)
+                .forPixelAccess()
+                .build()
+            val fallbackRes = SingletonImageLoader.get(context).execute(fallbackReq)
+            bitmap = (fallbackRes as? SuccessResult)?.image?.toImageBitmap()
+        }
+        val found = bitmap?.let { withContext(Dispatchers.Default) { seedOf(it) } } ?: return@LaunchedEffect
         seedCache[imageUrl] = found
         seed = found
     }

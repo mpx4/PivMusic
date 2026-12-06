@@ -1,12 +1,34 @@
-# Baseline profile for the app's own code: ahead-of-time compilation for
-# everything under our packages, the way the Compose and Media3 libraries
-# already ship theirs. Without it our code starts every install interpreted
-# and JIT-compiled piece by piece, which is the first-launch and first-scroll
-# jank a release build still had.
-#
-# Wildcards rather than a recorded profile: recording one needs a macrobenchmark
-# run on an API 33+ or rooted device. This is a superset of any recorded journey
-# for our own code; the libraries' own profiles cover theirs.
-HSPLcom/music/bitchord/**->**(**)**
-HSPLcom/my/kizzy/**->**(**)**
-Lcom/music/bitchord/**;
+# Startup & core application initialization
+HSPLcom/music/bitchord/BitChordApplication;->onCreate()V
+HSPLcom/music/bitchord/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/music/bitchord/data/settings/AppSettings;->init(Landroid/content/Context;Lcom/music/bitchord/auth/AuthStore;)V
+HSPLcom/music/bitchord/data/settings/AppSettings;->applyPerformancePolicy()V
+HSPLcom/music/bitchord/data/settings/PerformanceProfileKt;->resolveEffectivePerformancePolicy**(**)**Lcom/music/bitchord/data/settings/EffectivePerformancePolicy;
+HSPLcom/music/bitchord/ui/performance/DevicePerformanceClassifier;->**(**)**Lcom/music/bitchord/data/settings/PerformanceTier;
+HSPLcom/music/bitchord/ui/MainViewModel;-><init>(**)**V
+
+# Main Compose UI, Home & Settings hubs
+HSPLcom/music/bitchord/MainActivityKt;->**(**)**
+HSPLcom/music/bitchord/ui/components/MiniPlayerKt;->**(**)**
+HSPLcom/music/bitchord/ui/components/HomeSpeedDialKt;->**(**)**
+HSPLcom/music/bitchord/ui/screens/HomeScreenKt;->**(**)**
+HSPLcom/music/bitchord/ui/screens/SettingsSheetKt;->**(**)**
+HSPLcom/music/bitchord/ui/screens/settings/sections/AdvancedPerformanceSectionKt;->**(**)**
+HSPLcom/music/bitchord/ui/components/SkeletonsKt;->**(**)**
+
+# Player & transport deck
+HSPLcom/music/bitchord/ui/player/NowPlayingScreenKt;->**(**)**
+HSPLcom/music/bitchord/ui/player/NowPlayingBackdropKt;->**(**)**
+HSPLcom/music/bitchord/ui/player/NowPlayingArtworkKt;->**(**)**
+HSPLcom/music/bitchord/ui/player/ChordPlayTransportDeckKt;->**(**)**
+HSPLcom/music/bitchord/ui/player/PlayerControlsKt;->**(**)**
+HSPLcom/music/bitchord/ui/player/PlayerLyricsKt;->**(**)**
+
+# Audio playback & DSP passthrough path
+HSPLcom/music/bitchord/playback/PlaybackService;->**(**)**
+HSPLcom/music/bitchord/playback/audio/PrecisionAudioSink;->handleBuffer**(**)**
+HSPLcom/music/bitchord/playback/audio/DspChain;->**(**)**
+HSPLcom/music/bitchord/playback/EqualizerProcessor;->**(**)**
+HSPLcom/music/bitchord/playback/LoudnessProcessor;->**(**)**
+HSPLcom/music/bitchord/playback/SpatialAudioProcessor;->**(**)**
+HSPLcom/music/bitchord/playback/TransitionFilterProcessor;->**(**)**

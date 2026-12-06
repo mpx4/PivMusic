@@ -19,11 +19,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.painter.Painter
 import coil3.PlatformContext
 import coil3.compose.LocalPlatformContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.music.bitchord.data.canvas.CanvasArtwork
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.artworkAt
@@ -38,25 +40,26 @@ import kotlinx.coroutines.launch
  * null — a miss is the normal answer.
  */
 @Composable
-internal fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
+internal fun rememberCanvasArtwork(song: Song, enabled: Boolean = true): CanvasArtwork? {
     val canvasEnabled by PlayerSettings.animatedCanvas.collectAsStateWithLifecycle()
     val canvasOverCellular by PlayerSettings.canvasOverCellular.collectAsStateWithLifecycle()
-    val prioritizeSpotifyCanvas by PlayerSettings.prioritizeSpotifyCanvas.collectAsStateWithLifecycle()
+    val canvasProviderOrder by PlayerSettings.canvasProviderOrder.collectAsStateWithLifecycle()
+    val spotifySpdcToken by PlayerSettings.spotifySpdcToken.collectAsStateWithLifecycle()
     val meteredConnection by PlayerSettings.meteredConnection.collectAsStateWithLifecycle()
+    val videoQuality by PlayerSettings.videoQuality.collectAsStateWithLifecycle()
     // The switch turns the feature off outright; this is the narrower "not
     // over cellular" case — see [PlayerSettings.canvasOverCellular] for why a
     // clip's own loop makes that worth guarding separately from a still image.
-    val canvasAllowedNow = canvasEnabled && (meteredConnection != true || canvasOverCellular)
-    // Keyed on the song's identity rather than its videoId: a version switch
-    // swaps the videoId for another cut of the *same* song, and a canvas is
-    // searched for by title and artist — resetting here threw the clip out
-    // mid-loop, blanked the player down to the still sleeve and restarted it,
-    // which is the flicker. A different song keys differently and starts
-    // clean; the same-titled-impostor case is guarded where the clip is
-    // adopted, by [CanvasArtwork.matches].
-    var canvas by remember(song.title, song.artist) { mutableStateOf<CanvasArtwork?>(null) }
-    LaunchedEffect(song.videoId, song.albumName, canvasAllowedNow, prioritizeSpotifyCanvas) {
-        if (!canvasAllowedNow) {
+    val canvasAllowedNow = (canvasEnabled && (meteredConnection != true || canvasOverCellular)) || song.isVideo
+    // Initialize synchronously from cache so previously resolved tracks paint on
+    // frame 0 instead of flashing a 1-frame null -> non-null transition.
+    var canvas by remember(song.videoId, song.isVideo, canvasAllowedNow, canvasProviderOrder, spotifySpdcToken, enabled) {
+        mutableStateOf(
+            if (enabled && (canvasAllowedNow || song.isVideo)) PlayerPlatform.host.cachedCanvas(song) else null,
+        )
+    }
+    LaunchedEffect(song.videoId, song.albumName, canvasAllowedNow, canvasProviderOrder, spotifySpdcToken, song.isVideo, videoQuality, enabled) {
+        if (!enabled || (!canvasAllowedNow && !song.isVideo)) {
             canvas = null
             return@LaunchedEffect
         }
@@ -77,7 +80,7 @@ internal fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
         // all that was spent waiting is the wait. If it never does — a track
         // with no album, or a lookup that failed — the search still goes out,
         // just a beat later, which is imperceptible for decoration.
-        if (canvas == null && song.albumName == null) delay(ALBUM_SETTLE_MS)
+        if (canvas == null && song.albumName == null && !song.isVideo) delay(ALBUM_SETTLE_MS)
         // Keep what an earlier pass found if this one comes back empty, rather
         // than pulling a playing clip out from under itself.
         canvas = PlayerPlatform.host.canvasFor(song) ?: canvas
@@ -93,7 +96,11 @@ internal fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
  * Everything here is keyed on the cover's [url] — see [rememberPlayerArtwork].
  */
 @Stable
-internal class PlayerArtwork(val url: String?, private val context: PlatformContext) {
+internal class PlayerArtwork(
+    val url: String?,
+    private val context: PlatformContext,
+    private val artPx: Int,
+) {
     /**
      * Whether the cover is on screen. Keyed on the artwork rather than on the
      * track, because that is what it actually describes and because only Coil
@@ -121,6 +128,8 @@ internal class PlayerArtwork(val url: String?, private val context: PlatformCont
 
     /** Latched on an error, and only upwards — cleared by the retry itself. */
     internal var failed by mutableStateOf(false)
+    internal var loadedPainter by mutableStateOf<Painter?>(null)
+        private set
 
     /**
      * The one request for this cover, built once.
@@ -141,7 +150,8 @@ internal class PlayerArtwork(val url: String?, private val context: PlatformCont
         val attempt = attempt
         ImageRequest.Builder(context)
             .data(url)
-            .size(ART_PX)
+            .size(artPx)
+            .precision(Precision.INEXACT)
             // What makes a retry a new request as far as Coil's model comparison
             // is concerned. Only from the second go onwards, so the ordinary
             // request stays byte-identical to the one the mesh and the palette
@@ -158,7 +168,10 @@ internal class PlayerArtwork(val url: String?, private val context: PlatformCont
         // it is [failed]'s own effect, and clearing it from a Loading state here
         // would cancel that effect's wait every time the painter passed back
         // through Loading.
-        if (state is AsyncImagePainter.State.Success) failed = false
+        if (state is AsyncImagePainter.State.Success) {
+            failed = false
+            loadedPainter = state.painter
+        }
         if (state is AsyncImagePainter.State.Error) failed = true
     }
 
@@ -169,10 +182,10 @@ internal class PlayerArtwork(val url: String?, private val context: PlatformCont
 }
 
 @Composable
-internal fun rememberPlayerArtwork(remoteArt: String?): PlayerArtwork {
+internal fun rememberPlayerArtwork(remoteArt: String?, artPx: Int): PlayerArtwork {
     val context = LocalPlatformContext.current
-    val artUrl = remoteArt?.artworkAt(ART_PX)
-    val art = remember(artUrl) { PlayerArtwork(artUrl, context) }
+    val artUrl = remoteArt?.artworkAt(artPx)
+    val art = remember(artUrl, artPx) { PlayerArtwork(artUrl, context, artPx) }
     LaunchedEffect(artUrl, art.failed) {
         // A track with no artwork at all fails immediately and would fail
         // identically three more times: there is no request to make, so there is
@@ -305,7 +318,7 @@ internal fun rememberPlayerVolume(): PlayerVolume {
 
     // Glide to the level the system reports, but never fight the finger — a
     // drag writes the level, which calls straight back through here.
-    LaunchedEffect(systemVolume) {
+    LaunchedEffect(systemVolume, volume.dragging) {
         if (!volume.dragging) {
             volume.level.animateTo(systemVolume, tween(durationMillis = 220, easing = FastOutSlowInEasing))
         }

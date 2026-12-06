@@ -56,15 +56,18 @@ import dev.chrisbanes.haze.HazeState
 fun CastDialog(
     hazeState: HazeState,
     onDismiss: () -> Unit,
+    accentColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     val cast by CastController.state.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val haptics = rememberHaptics()
     // Set by tapping a receiver, so the popup closes itself when that receiver
     // connects — but not when somebody opens it while already casting.
     var picked by remember { mutableStateOf(false) }
 
     DisposableEffect(cast.supported) {
+        CastController.ensureStarted(context)
         val stop = CastController.discover(active = true)
         onDispose(stop)
     }
@@ -78,6 +81,7 @@ fun CastDialog(
         subtitle = stringResource(R.string.cast_dialog_subtitle),
         doneLabel = stringResource(R.string.done),
         onDismiss = onDismiss,
+        accentColor = accentColor,
         modifier = modifier,
     ) {
         Column(Modifier.fillMaxWidth()) {

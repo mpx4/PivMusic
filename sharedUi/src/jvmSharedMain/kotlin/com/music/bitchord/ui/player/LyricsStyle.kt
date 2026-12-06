@@ -1,3 +1,13 @@
+/*
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.player
 
 import androidx.compose.runtime.Composable
@@ -5,20 +15,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import com.music.bitchord.sharedui.resources.Res
-import com.music.bitchord.sharedui.resources.parkinsans_bold
-import com.music.bitchord.sharedui.resources.parkinsans_extrabold
-import com.music.bitchord.sharedui.resources.parkinsans_medium
-import com.music.bitchord.sharedui.resources.parkinsans_semibold
-import com.music.bitchord.sharedui.resources.poppins_bold
-import com.music.bitchord.sharedui.resources.poppins_extrabold
-import com.music.bitchord.sharedui.resources.poppins_medium
-import com.music.bitchord.sharedui.resources.poppins_regular
-import com.music.bitchord.sharedui.resources.poppins_semibold
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.jetbrains.compose.resources.Font
 
 /**
  * Supported font families for lyrics rendering.
@@ -32,6 +31,15 @@ enum class LyricsFontChoice(val label: String) {
     MONOSPACE("Monospace"),
     CURSIVE("Script"),
     CUSTOM("Custom"),
+}
+
+/**
+ * Vertical position options where the active/highlighted lyric line anchors.
+ */
+enum class LyricsHighlightPosition(val label: String, val fraction: Float) {
+    TOP("Top", 0.04f),
+    UPPER_CENTER("Top-Mid", 0.15f),
+    CENTER("Center", 0.28f),
 }
 
 /**
@@ -60,11 +68,16 @@ enum class LyricsWeightChoice(val label: String, val weight: FontWeight) {
 data class LyricsCustomStyle(
     val fontChoice: LyricsFontChoice = LyricsFontChoice.DEFAULT,
     val sizeScale: LyricsSizeScale = LyricsSizeScale.STANDARD,
+    val customFontScale: Float? = null,
     val weightChoice: LyricsWeightChoice = LyricsWeightChoice.HEAVY,
     val centerAligned: Boolean = false,
+    val highlightPosition: LyricsHighlightPosition = LyricsHighlightPosition.UPPER_CENTER,
     val customFontName: String? = null,
     val customFontPath: String? = null,
-)
+) {
+    val effectiveScale: Float
+        get() = (customFontScale ?: sizeScale.scale).coerceIn(0.55f, 2.20f)
+}
 
 /**
  * Resolves the Compose [FontFamily] for the given [LyricsCustomStyle].
@@ -72,22 +85,9 @@ data class LyricsCustomStyle(
 @Composable
 fun rememberLyricsFontFamily(style: LyricsCustomStyle): FontFamily {
     return when (style.fontChoice) {
-        LyricsFontChoice.DEFAULT -> FontFamily.Default
-        LyricsFontChoice.POPPINS -> {
-            val reg = Font(Res.font.poppins_regular, FontWeight.Normal)
-            val med = Font(Res.font.poppins_medium, FontWeight.Medium)
-            val semi = Font(Res.font.poppins_semibold, FontWeight.SemiBold)
-            val bold = Font(Res.font.poppins_bold, FontWeight.Bold)
-            val heavy = Font(Res.font.poppins_extrabold, FontWeight.ExtraBold)
-            remember(reg, med, semi, bold, heavy) { FontFamily(reg, med, semi, bold, heavy) }
-        }
-        LyricsFontChoice.PARKINSANS -> {
-            val med = Font(Res.font.parkinsans_medium, FontWeight.Medium)
-            val semi = Font(Res.font.parkinsans_semibold, FontWeight.SemiBold)
-            val bold = Font(Res.font.parkinsans_bold, FontWeight.Bold)
-            val heavy = Font(Res.font.parkinsans_extrabold, FontWeight.ExtraBold)
-            remember(med, semi, bold, heavy) { FontFamily(med, semi, bold, heavy) }
-        }
+        LyricsFontChoice.DEFAULT,
+        LyricsFontChoice.POPPINS,
+        LyricsFontChoice.PARKINSANS -> remember(style.fontChoice) { bundledLyricsFontFamily(style.fontChoice) }
         LyricsFontChoice.SERIF -> FontFamily.Serif
         LyricsFontChoice.SANS_SERIF -> FontFamily.SansSerif
         LyricsFontChoice.MONOSPACE -> FontFamily.Monospace
@@ -110,32 +110,65 @@ object LyricsStyleManager {
     private val _style = MutableStateFlow(LyricsCustomStyle())
     val style: StateFlow<LyricsCustomStyle> = _style.asStateFlow()
 
+    private var persister: ((LyricsCustomStyle) -> Unit)? = null
+    private var bundledFontResolver: ((LyricsFontChoice) -> FontFamily)? = null
+
+    fun setBundledFontResolver(resolver: (LyricsFontChoice) -> FontFamily) {
+        bundledFontResolver = resolver
+    }
+
+    internal fun resolveBundledFont(choice: LyricsFontChoice): FontFamily? = bundledFontResolver?.invoke(choice)
+
+    fun setInitialStyle(initial: LyricsCustomStyle) {
+        _style.value = initial
+    }
+
+    fun setPersister(onSave: (LyricsCustomStyle) -> Unit) {
+        persister = onSave
+    }
+
+    private fun updateAndPersist(newStyle: LyricsCustomStyle) {
+        _style.value = newStyle
+        persister?.invoke(newStyle)
+    }
+
     fun updateFont(choice: LyricsFontChoice) {
-        _style.value = _style.value.copy(fontChoice = choice)
+        updateAndPersist(_style.value.copy(fontChoice = choice))
     }
 
     fun setCustomFont(name: String, path: String) {
-        _style.value = _style.value.copy(
-            fontChoice = LyricsFontChoice.CUSTOM,
-            customFontName = name,
-            customFontPath = path,
+        updateAndPersist(
+            _style.value.copy(
+                fontChoice = LyricsFontChoice.CUSTOM,
+                customFontName = name,
+                customFontPath = path,
+            ),
         )
     }
 
     fun updateScale(scale: LyricsSizeScale) {
-        _style.value = _style.value.copy(sizeScale = scale)
+        updateAndPersist(_style.value.copy(sizeScale = scale, customFontScale = scale.scale))
+    }
+
+    fun updateFontScale(scale: Float) {
+        val clamped = scale.coerceIn(0.55f, 2.20f)
+        updateAndPersist(_style.value.copy(customFontScale = clamped))
+    }
+
+    fun updateHighlightPosition(position: LyricsHighlightPosition) {
+        updateAndPersist(_style.value.copy(highlightPosition = position))
     }
 
     fun updateWeight(weight: LyricsWeightChoice) {
-        _style.value = _style.value.copy(weightChoice = weight)
+        updateAndPersist(_style.value.copy(weightChoice = weight))
     }
 
     fun updateCenterAligned(center: Boolean) {
-        _style.value = _style.value.copy(centerAligned = center)
+        updateAndPersist(_style.value.copy(centerAligned = center))
     }
 
     fun reset() {
-        _style.value = LyricsCustomStyle()
+        updateAndPersist(LyricsCustomStyle())
     }
 }
 

@@ -1,3 +1,13 @@
+/*
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.components
 
 import androidx.compose.animation.animateColorAsState
@@ -254,10 +264,11 @@ private fun FastScrollOverlay(
         val visibleItems = adapter.visibleItemsCount
 
         val thumbHeightPx = remember(totalItems, visibleItems, trackHeightPx, minThumbHeightPx) {
-            if (totalItems <= 0) minThumbHeightPx
+            val effectiveMinThumb = minThumbHeightPx.coerceAtMost(trackHeightPx)
+            if (totalItems <= 0) effectiveMinThumb
             else {
                 val ratio = (visibleItems.toFloat() / totalItems.toFloat()).coerceIn(0f, 1f)
-                (trackHeightPx * ratio).coerceIn(minThumbHeightPx, trackHeightPx)
+                (trackHeightPx * ratio).coerceIn(effectiveMinThumb, trackHeightPx)
             }
         }
 

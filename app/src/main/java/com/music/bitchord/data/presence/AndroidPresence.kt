@@ -17,21 +17,28 @@ object AndroidPresence {
     private const val PREFS = "presence"
     private const val KEY_INSTALL_ID = "install_id"
 
+    @Volatile
+    var isForeground: Boolean = false
+        private set
+
     /** Call once from [Application.onCreate], on the main thread. */
     fun install(app: Application) {
-        val presence = Presence(PresencePlatform.Android, installId(app))
+        // Ephemeral per-process UUID and telemetry disabled until an explicit
+        // consent toggle is introduced; clear any legacy persisted install_id.
+        runCatching {
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_INSTALL_ID).apply()
+        }
+        val presence = Presence(PresencePlatform.Android, UUID.randomUUID().toString(), enabled = false)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) = presence.setOpen(true)
-            override fun onStop(owner: LifecycleOwner) = presence.setOpen(false)
-        })
-    }
+            override fun onStart(owner: LifecycleOwner) {
+                isForeground = true
+                presence.setOpen(true)
+            }
 
-    /** Random and local to this install: not the device, and not the account. */
-    private fun installId(context: Context): String {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        prefs.getString(KEY_INSTALL_ID, null)?.let { return it }
-        val id = UUID.randomUUID().toString()
-        prefs.edit().putString(KEY_INSTALL_ID, id).apply()
-        return id
+            override fun onStop(owner: LifecycleOwner) {
+                isForeground = false
+                presence.setOpen(false)
+            }
+        })
     }
 }

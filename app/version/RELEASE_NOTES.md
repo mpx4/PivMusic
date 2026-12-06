@@ -1,20 +1,106 @@
-# PivMusic v2.0.12 — Share Links & Addon Quality
+# ChordPlay v2.1.0 — Global Localization, Dynamic Seasonal Engine & Rich Update Experience
 
-PivMusic 2.0.12 adds PivMusic share links, Android App Links, rich Discord previews, and selectable addon quality while preserving PivMusic's local lyrics editor, offline translations, Discord Rich Presence, branding, and GitHub update checker.
+Welcome to ChordPlay v2.1.0! This release brings complete 18-language localization across all screens, a reactive remote festival and seasonal theming engine, and an enhanced update notice experience:
 
-### What's new in PivMusic 2.0.11:
-- **Improved Playlist Picker** with a cleaner organization and smoother interactions for adding songs to playlists.
-- **Improved Local Music Library** with better organization for local songs and recent listening history.
-- **Optimistic Playlist Membership Cache** so playlist changes appear faster in the interface while the server request completes.
-- **Music Repository Fixes** for video shelves, radio loading, and content retrieval.
-- **Plain-text lyrics are now saved locally**, even when the lyrics do not contain timestamps.
-- **Enhanced LRC timing is preserved**, including word-by-word timestamps when lyrics are edited or stored locally.
-- **Lyrics copying preserves detailed timing** instead of flattening word-level timestamps into ordinary line timestamps.
-- **Manual offline translations remain persistent line by line**, including replacement and correction of existing translations.
-- **Online and local translation priority remains stable**, so the local clipboard translation can be restored after disabling online translation.
-- **Existing Discord RPC, automatic GitHub update detection, and offline lyric editing behavior remain preserved.**
+### Highlights of v2.1.0:
+- **Comprehensive 18-Language Localization**:
+  - Full UI and metadata translation coverage across all 18 supported languages for both Android native and Compose Multiplatform shared layers.
+  - Dynamic in-app locale detection updates shelf headers, search filters, and settings on the fly.
+  - Integrated translation verification suite ensuring 100% string coverage across all locales.
+- **Dynamic Seasonal Theming & Remote Config**:
+  - Upgraded seasonal event architecture to dynamically adapt to holidays and festivals via remote configuration.
+  - Reactive theme state updates immediately without requiring an application restart.
+- **Rich Update Notice & Markdown Changelog**:
+  - Redesigned the update dialog with expanded layout, markdown styling, and support for visual banners and feature previews.
+- **Localized Home Recommendations & Shelf Matching**:
+  - Intelligent shelf categorization and duration/view count parsing adapted to all 18 languages.
+  - Streamlined `HomeShelfKey` mapping for recommendation feeds and Quick Picks.
 
-The upstream offline-lyrics storage and full download-flow rewrites were intentionally not copied wholesale because they would replace PivMusic's tested local lyrics implementation. PivMusic keeps its own compatible implementation for plain text, line timing, enhanced LRC, and manual translations.
+---
+
+# ChordPlay v2.0.9 — Performance Polish, UI Fluidity & Dynamic Experience
+
+Welcome to ChordPlay v2.0.9! This release focuses on overall user experience refinements, interface polish, and stability enhancements across all supported devices:
+
+### Highlights of v2.0.9:
+- **UI Fluidity & Living Header Touch Controls**:
+  - Interactive touch enhancements across the Home header and branding surfaces with responsive tactile feedback.
+  - Smoothed out micro-interaction animations across top navigation and living audio stages.
+- **Dynamic Configuration & Seasonal Theming Engine**:
+  - Added support for dynamic seasonal updates and remote configuration parsing to deliver timely visual enhancements seamlessly.
+  - Enhanced theme state persistence across app cold launches and device rotations.
+- **Engine Stability & Memory Optimizations**:
+  - Fine-tuned background coroutine dispatchers for remote data queries and metadata caching.
+  - Further reduced memory allocation footprint during deep navigation transitions.
+  - General bug fixes and internal performance tweaks for all Android architectures.
+
+---
+
+# ChordPlay v2.0.7 — Ultimate Performance, 120Hz Smoothness & Cold Launch Fix
+
+Welcome to ChordPlay v2.0.7! This release resolves the startup latency and frame drops, unlocking sustained 120 FPS smoothness on Android 15/16 flagships and fluid performance on budget and legacy Android devices:
+
+### Highlights of v2.0.7:
+- **Zero-Stutter 120Hz & Cold Launch Fix (Android 15/16 & Flagships)**:
+  - Fixed the cold launch hang and display stalling by disabling Compose's continuous adaptive refresh rate thread polling (`isAdaptiveRefreshRateEnabled = false`).
+  - Refactored high-performance display rate locking to cleanly request 120Hz/high FPS via WindowManager without forcing hardware display mode resets (`preferredDisplayModeId`).
+- **Instant Asynchronous Startup**:
+  - Removed blocking main-thread synchronization during `Application.onCreate()`, allowing encrypted storage, Keystore, and stream hook initialization to run concurrently in the background.
+  - Core UI renders immediately on cold start without frozen blank screens.
+- **Home Feed Memoization & Zero Main-Thread Stall**:
+  - Memoized home shelf customization ordering (`orderedShelves`, `beforeSpeedDialShelves`, `afterSpeedDialShelves`) so custom shelf orders are 100% preserved while eliminating redundant string operations and sorting during scroll.
+  - Added O(1) concurrent memoization for shelf categorization.
+  - Deferred secondary bottom shelves (remixes, videos, and supplements) by 400ms so core Quick Picks and living hero items load and draw instantly on the first frame.
+- **Official Production Release (R8 Compiler Optimizations)**:
+  - Transitioned builds to signed `prodRelease` with full R8 code optimization, dead-code removal, and bytecode devirtualization.
+  - Dramatic reduction in CPU overhead and memory footprint across all Android versions.
+- **Typography & Image Loading Optimizations**:
+  - Cached theme typography instances, eliminating repeated text style allocations on every theme recomposition.
+  - Enabled hardware bitmap allocation in Coil image loaders for zero-copy GPU texture rendering.
+
+---
+
+# ChordPlay v2.0.3 — Massive UI Overhaul, Offline Lyrics, Shelves Reordering & "Your Space" Release
+
+Welcome to ChordPlay v2.0.3! This release introduces a comprehensive visual and functional overhaul across the app, including offline synced lyrics, complete home shelf customization, an elevated Settings experience, "Your Space" speed dial enhancements, and robust offline playback:
+
+### Highlights of v2.0.3:
+- **Massive Settings Overhaul & Checkout Hub**:
+  - **Integrated Settings Search**: Clean squircle pill search bar at the top of Settings with real-time query filtering and clear button.
+  - **Featured Checkout Section**: Prominently groups Account & Integrations, Listen Together (Play Together), Spotify Login, and Liquid Glass control with an interactive real-time intensity slider.
+  - **Sleek Aesthetic Categories**: Redesigned all settings sections with circular frosted icons, clean titles without redundant cluttering subtext, and full Liquid Glass support.
+  - **Refined Naming & Attribution**: Renamed "Synced lyrics" to "Lyrics", "Audio quality" to "Audio", and updated About attribution to highlight ChordPlay by Shivanshu (code4nigel) with GitHub repo links and upstream BitChord attribution.
+- **Offline Synced Lyrics Support (With Agreement)**:
+  - Downloaded tracks can now store synchronized lyrics (syllable-level word-by-word and line-by-line) offline directly on device!
+  - Offline songs automatically display their synced lyrics without requiring any network connection.
+  - **User Agreement Gate**: Stored offline lyrics are disabled by default. Enabling the toggle prompts users with an agreement explaining personal offline usage and lyrics provider contact details (`impemailsyuses@gmail.com`).
+  - Configurable download destination path (defaults to `Download/Music/ChordPlay`).
+- **Home Shelves Customization & Full Reordering**:
+  - Reorganized Home Shelves settings allowing users to inspect, toggle, and reorder all recommendation shelves (Quick Picks, Listen Again, Similar To, Mixed for You, Community playlists, etc.).
+  - Move community playlists, customized mixes, or favorite genres right to the top of your feed.
+- **"Your Space" & Discovery Refinements**:
+  - Speed Dial officially renamed to **"Your Space"** across the entire UI and settings.
+  - Enhanced mix generation integration for one-tap listening.
+  - Enlarged the discovery dice icon for **Lucky Radio** with responsive palette adaptation.
+- **Seamless Player & Now Playing Polish**:
+  - **Continuous Waveform Animation**: The breathing waveform ring around the play/pause button is now seamless and continuous without abrupt loop cuts or visual jumps.
+  - **Adaptive Contrast Top Bar**: Player top down arrow and share button automatically transition to high-contrast dark tones over bright artwork backgrounds.
+  - **Theme-Matched Player Action Buttons**: Like, Add-to-playlist, and Overflow buttons now tightly cluster and take dynamic accent colors from the song artwork for enhanced contrast on dark backdrops.
+  - **Morphing Transport Controls**: Forward and rewind buttons dynamically morph and expand when entering the queue view, while shuffle and repeat cleanly fade out, returning smoothly on exit.
+  - Cleaned one-line lyrics ticker in Now Playing by removing the redundant arrow.
+  - **Preserve Style Icon Update**: Updated to a native color palette and paintbrush icon with rich blurred backdrop for custom preset creation.
+- **Search Category Chip Styling**:
+  - Category filter pills (YouTube, Library, Local Music, Addons) now dynamically inherit theme accent colors from active song artwork instead of remaining flat gray.
+- **Robust Offline Library & Downloads**:
+  - Resolved the offline library bug where the Library tab displayed "Nothing in your library yet [Retry]".
+  - Downloads, downloaded albums, and offline playlists now load immediately without internet connectivity.
+- **In-Playlist Direct Add & Two-Way Sync**:
+  - Added an in-playlist `+` button in playlist headers to directly search and add tracks from YouTube Music recommendations without leaving the playlist.
+  - Tapping an added song or its checkmark removes it immediately with haptic feedback, keeping local and remote state synchronized.
+  - Evicts deleted songs from cache and pending additions so songs can be removed and re-added smoothly.
+  - Revamped playlist picker and add-song sheets with pill grab handles, 10.dp squircle artwork with `thumbnailBorder`, and glassy contours.
+- **Multi-Language Translations**:
+  - Added full UI translations for all new ChordPlay features and settings in **Hindi**, **Spanish**, and **Polish**.
 
 ---
 

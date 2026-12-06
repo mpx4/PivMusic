@@ -1,6 +1,7 @@
 package com.music.bitchord.desktop
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -14,6 +15,7 @@ import com.music.bitchord.data.settings.AudioQuality
 import com.music.bitchord.data.settings.AppDesignStyle
 import com.music.bitchord.data.settings.FullscreenArtworkLyricsStyle
 import com.music.bitchord.data.settings.PlayerLayoutMode
+import com.music.bitchord.data.settings.PlayerWaveStyle
 import com.music.bitchord.data.settings.LastPlayerScreen
 import com.music.bitchord.data.settings.MixBlend
 import com.music.bitchord.data.settings.SmartAnalysis
@@ -170,9 +172,12 @@ internal object DesktopPlayerHost : PlayerHost {
     var pipelineDialog: (@Composable (onDismiss: () -> Unit) -> Unit)? = null
 
     @Composable
-    override fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit) {
+    override fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit, accentColor: Color?) {
         pipelineDialog?.invoke(onDismiss)
     }
+
+    @Composable
+    override fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit, accentColor: Color?) = Unit
 }
 
 /**
@@ -195,9 +200,7 @@ internal object DesktopPlayerSettings : PlayerSettingsSource {
     )
     override val legacyMeshGradient = MutableStateFlow(false)
     override val lyricsBlur = MutableStateFlow(true)
-    override val lyricsOffsetMs = MutableStateFlow(
-        persistence.int(KEY_LYRICS_OFFSET, 0).coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS),
-    )
+    override val lyricsOffsetMs = MutableStateFlow(0)
     override val lyricsSourceOrder = MutableStateFlow<List<LyricsSource>>(LyricsSource.offered)
 
     // A desktop is never on a metered link as far as this app can tell.
@@ -212,14 +215,24 @@ internal object DesktopPlayerSettings : PlayerSettingsSource {
     override val smartMixInProgress = MutableStateFlow(false)
     override val smartMixBlend = MutableStateFlow<MixBlend?>(null)
     override val smartTransitionWindow = MutableStateFlow<TransitionWindow?>(null)
-    override val spotifyCanvasAutoHide = MutableStateFlow(true)
+    override val spotifyCanvasAutoHide = MutableStateFlow(false)
     override val syncedLyrics = MutableStateFlow(true)
     override val translationLanguage = MutableStateFlow("")
     override val versionAlignmentInProgress = MutableStateFlow(false)
     override val appDesignStyle = MutableStateFlow(AppDesignStyle.CHORDPLAY)
     override val playerLayoutMode = MutableStateFlow(PlayerLayoutMode.MODERN_AMBIENT)
+    override val playerWaveStyle = MutableStateFlow(PlayerWaveStyle.AURORA_SILK)
     override val fullscreenArtworkLyricsStyle = MutableStateFlow(FullscreenArtworkLyricsStyle.FLOATING_CAPSULE)
+
+    override fun setPlayerWaveStyle(value: PlayerWaveStyle) {
+        playerWaveStyle.value = value
+    }
     override val enableBreathingAura = MutableStateFlow(true)
+    override val landscapeFontScale = MutableStateFlow(com.music.bitchord.data.settings.LandscapeFontScale.LARGE)
+
+    override fun setLandscapeFontScale(value: com.music.bitchord.data.settings.LandscapeFontScale) {
+        landscapeFontScale.value = value
+    }
 
     override fun setLastPlayerScreen(value: LastPlayerScreen) {
         lastPlayerScreen.value = value
@@ -228,16 +241,20 @@ internal object DesktopPlayerSettings : PlayerSettingsSource {
 
     override fun setLyricsOffsetMs(value: Int) {
         val clamped = value.coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
+        if (lyricsOffsetMs.value == clamped) return
         lyricsOffsetMs.value = clamped
-        persistence.saveInt(KEY_LYRICS_OFFSET, clamped)
     }
 
     override fun setFullscreenArtworkLyricsStyle(value: FullscreenArtworkLyricsStyle) {
         fullscreenArtworkLyricsStyle.value = value
     }
 
+    override fun setAnimatedCanvas(value: Boolean) {
+        animatedCanvas.value = value
+        persistence.saveBoolean("animated_canvas", value)
+    }
+
     private const val KEY_LAST_SCREEN = "last_player_screen"
-    private const val KEY_LYRICS_OFFSET = "lyrics_offset_ms"
 }
 
 /** Which glyph a mixer gets, from the only thing Java Sound says about it: its name. */

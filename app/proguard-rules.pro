@@ -3,9 +3,12 @@
 # by name at runtime, where a missing class shows up as a crash on a device
 # rather than as a build error.
 
-# Nothing is renamed. Stack traces stay readable, and every lookup by name —
-# enum names in preferences, Media3 custom commands, library reflection — keeps
-# working without a rule of its own.
+# Nothing is renamed.
+# Trade-off: keeping -dontobfuscate leaves symbol names un-obfuscated in the APK
+# (R8 still performs dead-code shrinking, resource shrinking, and bytecode
+# optimization via proguard-android-optimize.txt). Removing -dontobfuscate is
+# unsafe without exhaustive keep rules across enum-name preferences, Media3
+# custom commands, Cast reflection, and embedded JS/native bridges.
 -dontobfuscate
 -keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,Exceptions,*Annotation*
 
@@ -27,6 +30,11 @@
 -keep class com.hierynomus.** { *; }
 -keep class net.engio.mbassy.** { *; }
 -keep class org.bouncycastle.** { *; }
+
+# ---- Google Cast ----------------------------------------------------------------
+# Instantiated reflectively by CastContext from AndroidManifest's OPTIONS_PROVIDER_CLASS_NAME.
+-keep class com.music.bitchord.playback.cast.CastOptionsProvider { *; }
+-keep class com.google.android.gms.cast.** { *; }
 -keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
 # The vendored FFmpeg extension's JNI calls back into this by name to grow
 # its output buffer (native/ffmpeg/ffmpeg_jni.cc, JNI_OnLoad).

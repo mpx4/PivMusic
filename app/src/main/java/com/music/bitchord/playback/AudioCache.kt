@@ -42,6 +42,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -192,8 +194,16 @@ object AudioCache {
     const val QUEUE_DEPTH = QUEUE_LOOKAHEAD + 1
 
     private lateinit var cache: SimpleCache
+    private val initStarted = AtomicBoolean(false)
+    private val initLatch = CountDownLatch(1)
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    private fun awaitInit() {
+        if (!::cache.isInitialized && initStarted.get()) {
+            runCatching { initLatch.await() }
+        }
+    }
 
     /**
      * Kept in the app's cache directory: this is disposable by definition, and
@@ -202,36 +212,44 @@ object AudioCache {
      * dropping the spans that named them.
      */
     fun init(context: Context) {
-        evictor.maxBytes = AppSettings.audioCacheLimitBytes.value
-        cache = SimpleCache(
-            File(context.cacheDir, "audio"),
-            evictor,
-            StandaloneDatabaseProvider(context),
-        )
-        // Builds before album/explicit/video-aware and credit-aware matching
-        // may have cached a completely different recording under a YouTube
-        // track's `#alt` key.
-        // Those bytes otherwise outlive the matcher fix: playback serves them
-        // without resolving, then refuses the correct 320kbps replacement as
-        // no quality gain. Drop only the substitution-capable entries once;
-        // ordinary YouTube cache entries remain warm.
-        val state = context.getSharedPreferences(CACHE_STATE_PREFS, Context.MODE_PRIVATE)
-        if (state.getInt(KEY_MATCHING_SCHEMA, 0) < MATCHING_SCHEMA) {
-            val stale = cache.keys.filter { it.endsWith(ALT_SUFFIX) }
-            stale.forEach { runCatching { cache.removeResource(it) } }
-            state.edit().putInt(KEY_MATCHING_SCHEMA, MATCHING_SCHEMA).apply()
-            TrackLog.d(TAG, "invalidated ${stale.size} source cache entries after matcher upgrade")
-        }
-        // Nothing is playing yet, so nothing an addon served is worth keeping —
-        // see [dropForeignEntries].
-        dropForeignEntries(keep = emptySet())
-        // A SimpleCache can only be opened once per process, so the ceiling
-        // moves by mutating this evictor rather than reopening the cache —
-        // see [DynamicLruCacheEvictor].
+        if (!initStarted.compareAndSet(false, true)) return
+        val appContext = context.applicationContext
         scope.launch {
-            AppSettings.audioCacheLimitBytes.collect { maxBytes ->
-                evictor.maxBytes = maxBytes
-                evictor.applyNow(cache)
+            try {
+                evictor.maxBytes = AppSettings.audioCacheLimitBytes.value
+                cache = SimpleCache(
+                    File(appContext.cacheDir, "audio"),
+                    evictor,
+                    StandaloneDatabaseProvider(appContext),
+                )
+                // Builds before album/explicit/video-aware and credit-aware matching
+                // may have cached a completely different recording under a YouTube
+                // track's `#alt` key.
+                // Those bytes otherwise outlive the matcher fix: playback serves them
+                // without resolving, then refuses the correct 320kbps replacement as
+                // no quality gain. Drop only the substitution-capable entries once;
+                // ordinary YouTube cache entries remain warm.
+                val state = appContext.getSharedPreferences(CACHE_STATE_PREFS, Context.MODE_PRIVATE)
+                if (state.getInt(KEY_MATCHING_SCHEMA, 0) < MATCHING_SCHEMA) {
+                    val stale = cache.keys.filter { it.endsWith(ALT_SUFFIX) }
+                    stale.forEach { runCatching { cache.removeResource(it) } }
+                    state.edit().putInt(KEY_MATCHING_SCHEMA, MATCHING_SCHEMA).apply()
+                    TrackLog.d(TAG, "invalidated ${stale.size} source cache entries after matcher upgrade")
+                }
+                // Nothing is playing yet, so nothing an addon served is worth keeping —
+                // see [dropForeignEntries].
+                dropForeignEntries(keep = emptySet())
+                // A SimpleCache can only be opened once per process, so the ceiling
+                // moves by mutating this evictor rather than reopening the cache —
+                // see [DynamicLruCacheEvictor].
+                scope.launch {
+                    AppSettings.audioCacheLimitBytes.collect { maxBytes ->
+                        evictor.maxBytes = maxBytes
+                        evictor.applyNow(cache)
+                    }
+                }
+            } finally {
+                initLatch.countDown()
             }
         }
     }
@@ -251,7 +269,10 @@ object AudioCache {
         analysisHeadWant.clear()
         renditionKeys.clear()
         scope.launch {
-            cache.keys.toList().forEach { runCatching { cache.removeResource(it) } }
+            awaitInit()
+            if (::cache.isInitialized) {
+                cache.keys.toList().forEach { runCatching { cache.removeResource(it) } }
+            }
             _contentsChanged.value++
             withContext(Dispatchers.Main) { onComplete() }
         }
@@ -277,6 +298,8 @@ object AudioCache {
      * Call it off the main thread.
      */
     fun discard(uri: Uri) {
+        awaitInit()
+        if (!::cache.isInitialized) return
         val exact = keyFactory.buildCacheKey(DataSpec(uri))
         val about = mediaIdIn(uri)
         val family = uri.getQueryParameter("v")?.let { videoId ->
@@ -307,6 +330,8 @@ object AudioCache {
      * Runs on the caller's thread; call it off the main one.
      */
     fun discardRendition(uri: Uri) {
+        awaitInit()
+        if (!::cache.isInitialized) return
         val key = keyFactory.buildCacheKey(DataSpec(uri))
         runCatching { cache.removeResource(key) }
             .onSuccess { TrackLog.d(TAG, "discarded unused rendition $key", about = mediaIdIn(uri)) }
@@ -492,7 +517,7 @@ object AudioCache {
      * fill, and backfills it into any entry already tagged without it.
      */
     fun noteSongs(songs: List<Song>) {
-        val playable = songs.filter { it.localUri == null && it.videoId.isNotBlank() }
+        val playable = songs.filter { !it.isLive && it.localUri == null && it.videoId.isNotBlank() }
         if (playable.isEmpty()) return
         if (notedSongs.size > MAX_NOTED_SONGS) notedSongs.clear()
         playable.forEach { notedSongs[it.videoId] = it }
@@ -779,28 +804,74 @@ object AudioCache {
     private const val MATCHING_SCHEMA = 2
     private const val ALT_SUFFIX = "#alt"
 
+    internal fun shouldBypassCache(
+        scheme: String?,
+        liveParam: String?,
+        manifestReopenParam: String?,
+        path: String?,
+    ): Boolean {
+        val normalizedScheme = scheme?.lowercase(Locale.ROOT)
+        if (normalizedScheme == "file" || normalizedScheme == "content" ||
+            normalizedScheme == "http" || normalizedScheme == "https"
+        ) {
+            return true
+        }
+        if (liveParam == "1") return true
+        if (manifestReopenParam == "hls") return true
+        return path?.contains(".m3u8", ignoreCase = true) == true
+    }
+
+    internal fun shouldBypassCache(uri: Uri): Boolean = shouldBypassCache(
+        scheme = uri.scheme,
+        liveParam = uri.getQueryParameter("live"),
+        manifestReopenParam = uri.getQueryParameter("manifest_reopen"),
+        path = uri.path,
+    )
+
+    internal fun shouldBypassCacheUrl(rawUri: String): Boolean {
+        val parsed = runCatching { java.net.URI.create(rawUri) }.getOrNull() ?: return false
+        val params = parsed.rawQuery.orEmpty()
+            .split('&')
+            .mapNotNull { part ->
+                val eq = part.indexOf('=')
+                if (eq <= 0) null else part.substring(0, eq) to part.substring(eq + 1)
+            }
+            .toMap()
+        return shouldBypassCache(
+            scheme = parsed.scheme,
+            liveParam = params["live"],
+            manifestReopenParam = params["manifest_reopen"],
+            path = parsed.path,
+        )
+    }
+
     /**
      * Wraps [upstream] so everything played is written to disk on the way
      * through, and anything already there is served without a request.
-     * Local file and content URIs bypass disk caching to prevent redundant writes.
+     * Local file, content, HTTP/HTTPS segments, and live HLS URIs bypass disk caching.
      */
     fun playbackFactory(upstream: DataSource.Factory): DataSource.Factory = DataSource.Factory {
-        val cacheDs = cacheFactory(upstream).createDataSource()
         val upstreamDs = upstream.createDataSource()
+        val listeners = mutableListOf<androidx.media3.datasource.TransferListener>()
+        var createdCacheDs: DataSource? = null
+        fun ensureCacheDs(): DataSource = createdCacheDs ?: cacheFactory(upstream).createDataSource().also { ds ->
+            listeners.forEach { ds.addTransferListener(it) }
+            createdCacheDs = ds
+        }
         object : DataSource {
-            private var activeDs: DataSource = cacheDs
+            private var activeDs: DataSource = upstreamDs
 
             override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
-                cacheDs.addTransferListener(transferListener)
+                listeners.add(transferListener)
+                createdCacheDs?.addTransferListener(transferListener)
                 upstreamDs.addTransferListener(transferListener)
             }
 
             override fun open(dataSpec: DataSpec): Long {
-                val scheme = dataSpec.uri.scheme
-                activeDs = if (scheme == "file" || scheme == "content") {
+                activeDs = if (shouldBypassCache(dataSpec.uri)) {
                     upstreamDs
                 } else {
-                    cacheDs
+                    ensureCacheDs()
                 }
                 return activeDs.open(dataSpec)
             }
@@ -810,19 +881,24 @@ object AudioCache {
 
             override fun getUri(): Uri? = activeDs.uri
 
+            override fun getResponseHeaders(): Map<String, List<String>> = activeDs.responseHeaders
+
             override fun close() {
                 activeDs.close()
             }
         }
     }
 
-    private fun cacheFactory(upstream: DataSource.Factory) = CacheDataSource.Factory()
-        .setCache(cache)
-        .setUpstreamDataSourceFactory(upstream)
-        .setCacheKeyFactory(keyFactory)
-        // A cache write that fails (full disk, evicted mid-write) should drop
-        // to streaming, not surface as a playback error.
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    private fun cacheFactory(upstream: DataSource.Factory): CacheDataSource.Factory {
+        awaitInit()
+        return CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setCacheKeyFactory(keyFactory)
+            // A cache write that fails (full disk, evicted mid-write) should drop
+            // to streaming, not surface as a playback error.
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
 
     /**
      * As [cacheFactory], minus [CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR] —
@@ -842,16 +918,35 @@ object AudioCache {
      * going to. Without the flag, losing the race throws before a byte is
      * read, and every attempt past the first costs nothing.
      */
-    private fun readAheadCacheFactory(upstream: DataSource.Factory) = CacheDataSource.Factory()
-        .setCache(cache)
-        .setUpstreamDataSourceFactory(upstream)
-        .setCacheKeyFactory(keyFactory)
+    private fun readAheadCacheFactory(upstream: DataSource.Factory): CacheDataSource.Factory {
+        awaitInit()
+        return CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setCacheKeyFactory(keyFactory)
+    }
 
     /** Set once the player exists; read-ahead resolves streams the same way. */
     private var upstreamFactory: DataSource.Factory? = null
 
     fun setUpstream(factory: DataSource.Factory) {
         upstreamFactory = factory
+    }
+
+    /**
+     * A reader over [videoId]'s YouTube Opus, for share clips and Replay year
+     * story playback, pinned to the plain [videoId] entry regardless of any
+     * substitute audio source used during normal playback.
+     */
+    fun opusShareSource(videoId: String): Pair<DataSource.Factory, Uri>? {
+        if (!::cache.isInitialized) return null
+        val upstream = upstreamFactory ?: return null
+        val factory = CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setCacheKeyFactory { videoId }
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        return factory to Uri.parse(AutomixAnalysisSource.opusUri(videoId))
     }
 
     private var job: Job? = null
@@ -896,7 +991,9 @@ object AudioCache {
         // read-ahead for those is a separate job, and their servers are
         // typically a good deal closer than googlevideo anyway.
         //
-        val videoIds = mediaIds.filter { SourceRegistry.parseTrackKey(it) == null }
+        val nonLive = upcoming.filterNot { it.target.isLive || StreamResolver.isKnownLive(it.mediaId) }
+        val videoIds = nonLive.map { it.mediaId }
+            .filter { SourceRegistry.parseTrackKey(it) == null }
             // A track already on disk needs no reading ahead, and read-ahead
             // speaks only to googlevideo: warming one would spend mobile data
             // fetching a second copy of a file the listener deliberately saved,
@@ -1042,6 +1139,8 @@ object AudioCache {
 
     /** @return true once every range of [videoId] is on disk. */
     private suspend fun cacheWholeOnce(videoId: String): Boolean {
+        awaitInit()
+        if (!::cache.isInitialized) return false
         val total = runCatching { StreamResolver.contentLength(videoId) }.getOrNull()
             ?: return false
 
@@ -1094,6 +1193,8 @@ object AudioCache {
      * on bytes it never reached.
      */
     fun cachedSummary(uri: Uri): String {
+        awaitInit()
+        if (!::cache.isInitialized) return "cache not initialized"
         val key = keyFactory.buildCacheKey(DataSpec(uri))
         val spans = cache.getCachedSpans(key).filter { it.isCached }
         if (spans.isEmpty()) return "$key holds nothing"
@@ -1305,6 +1406,9 @@ object AudioCache {
             renditions.maxOfOrNull { it.cachedPrefix } ?: 0L,
         )
     }
+
+    fun isAnalysisHeadInFlight(uri: Uri): Boolean =
+        uri.isHierarchical && uri.getQueryParameter("v")?.let(analysisHeadsInFlight::contains) == true
 
     fun requestAnalysisHead(uri: Uri) {
         // Each of these gates used to stop a head dead with nothing in the
@@ -1634,8 +1738,9 @@ object AudioCache {
      * [CacheDataSource] to open against; only the key decides which bytes come
      * back.
      */
-    fun renditionDataSource(uri: Uri, rendition: Rendition): MediaDataSource =
-        CacheMediaDataSource(
+    fun renditionDataSource(uri: Uri, rendition: Rendition): MediaDataSource {
+        awaitInit()
+        return CacheMediaDataSource(
             CacheDataSource.Factory()
                 .setCache(cache)
                 .setUpstreamDataSourceFactory(NoUpstream)
@@ -1644,6 +1749,7 @@ object AudioCache {
                 .createDataSource(),
             uri,
         )
+    }
 
     /**
      * A random-access reader over [uri]'s cached bytes, for the analyzer to hand

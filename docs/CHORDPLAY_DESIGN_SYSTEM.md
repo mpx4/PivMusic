@@ -1,10 +1,10 @@
-# PivMusic Design System & UI Specification
+# ChordPlay Design System & UI Specification
 
 > **Version**: 1.0  
 > **Target Platforms**: Android (Compose) & Desktop (Compose Multiplatform)  
 > **Soul**: *Fluid Glassmorphism, Dynamic Artwork Aura, and Modular Tactility.*
 
-PivMusic blends the fluid, frosted-glass elegance of **BitChord** with the structured, customizable, and preview-driven hierarchy of **Prism**. Every screen, dialog, and component built for PivMusic must adhere to the principles in this document.
+ChordPlay pairs a fluid, frosted-glass visual surface over a living artwork canvas with a modular, preview-driven customization architecture. Every screen, dialog, and component built for ChordPlay must adhere to the principles in this document.
 
 ---
 
@@ -28,7 +28,7 @@ PivMusic blends the fluid, frosted-glass elegance of **BitChord** with the struc
      )
      ```
 
-4. **Modular & Preview-Driven Customization** *(Inspired by Prism)*  
+4. **Modular & Preview-Driven Customization**  
    - Settings and customization must never be hidden in confusing, 2,000-line monolithic lists.
    - Every customizable component (Lyrics Font, Player Layout, Colors, Mini-Player) should feature:
      - A dedicated, clean sub-page.
@@ -58,7 +58,7 @@ PivMusic blends the fluid, frosted-glass elegance of **BitChord** with the struc
 
 ## 3. Typography System
 
-PivMusic prioritizes expressive typography over default system fonts:
+ChordPlay prioritizes expressive typography over default system fonts:
 
 ### Font Families
 - **Display / Headings**: **Poppins** (SemiBold / Bold) for modern, clean, geometric musical headers.
@@ -90,9 +90,9 @@ labelSmall: fontSize = 11.sp, lineHeight = 14.sp, fontWeight = Medium, letterSpa
 
 ---
 
-## 4. Settings & Customization Hierarchy *(The Prism Model)*
+## 4. Settings & Customization Hierarchy
 
-Rather than one long continuous settings list, PivMusic organizes settings into clean, modular categories with dedicated sub-sheets:
+Rather than one long continuous settings list, ChordPlay organizes settings into clean, modular categories with dedicated sub-sheets:
 
 ```
 Settings Hub
@@ -118,7 +118,7 @@ Settings Hub
  │    ├── Offline Storage Path
  │    ├── Embedded Artwork & Metadata Quality
  │    └── Smart Cache Management
- └── ℹ️ About & PivMusic
+ └── ℹ️ About & ChordPlay
       ├── Version, Changelog & Upstream Credits
       └── GitHub, Releases & Contributor Links
 ```

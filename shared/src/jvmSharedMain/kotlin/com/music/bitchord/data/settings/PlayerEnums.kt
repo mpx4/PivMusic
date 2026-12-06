@@ -1,3 +1,14 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.data.settings
 
 /**
@@ -34,17 +45,20 @@ enum class LastPlayerScreen {
     QUEUE,
 }
 
-/** Global design style aesthetic: PivMusic Modern vs original BitChord monochrome. */
+/** Global design style aesthetic: ChordPlay Modern is the unified design system. */
 enum class AppDesignStyle(val label: String, val detail: String) {
-    CHORDPLAY("PivMusic Modern", "Atmospheric glowing glass, vibrant palettes, tactile controls, and dynamic discovery"),
-    CLASSIC_BITCHORD("Classic BitChord", "Original Apple Music-inspired monochrome dark UI, standard player, and default shelves"),
+    CHORDPLAY("ChordPlay Modern", "Atmospheric glowing glass, vibrant palettes, tactile controls, and dynamic discovery"),
 }
 
 /** Player screen visual layout and audio stage presentation. */
 enum class PlayerLayoutMode(val label: String, val detail: String) {
     MODERN_AMBIENT("Modern Ambient", "Floating cover with breathing aura, frosted capsule deck, and quick actions"),
     VINYL_RECORD("Vinyl Turntable", "Spinning vinyl record sliding out from sleeve with moving tonearm"),
-    CLASSIC_CLEAN("Classic BitChord", "Original Apple Music-style player layout"),
+}
+
+/** Player interface style: WavePlay is the unified player interface. */
+enum class PlayerInterfaceStyle(val label: String, val detail: String) {
+    WAVEPLAY("WavePlay", "Synesthesia ribbons, dynamic waveform seekbar, and 5-button glowing orb deck"),
 }
 
 /** Visual presentation style for one-line lyrics in fullscreen Canvas / artwork mode. */
@@ -65,5 +79,29 @@ enum class SongSwipeAction(val label: String) {
     NONE("None");
 }
 
+/** Video stream resolution tiers. */
+enum class VideoQuality(val label: String, val badge: String, val maxHeight: Int) {
+    AUTO("Auto", "AUTO", Int.MAX_VALUE),
+    Q_360P("360p SD", "SD", 360),
+    Q_480P("480p SD", "SD", 480),
+    Q_720P("720p HD", "HD", 720),
+    Q_1080P("1080p FHD", "FHD", 1080);
 
+    val isAuto: Boolean get() = this == AUTO
+}
+
+/** Global typography font choice. */
+enum class AppFontChoice(val label: String, val detail: String) {
+    APPLE_SF_PRO("SF Pro Display", "Signature Apple Music clean grotesque typography"),
+    POPPINS("Poppins", "Modern geometric sans with generous curves"),
+    PARKINSANS("Parkinsans", "Playful grotesque with distinctive curves and character"),
+    SYSTEM_DEFAULT("System Default", "Standard Android system sans-serif"),
+}
+
+/** Typography font scaling for landscape and In-Car / Android Auto mode. */
+enum class LandscapeFontScale(val label: String, val detail: String, val scaleFactor: Float) {
+    STANDARD("Standard", "Compact typography for handheld devices", 1.0f),
+    LARGE("Large (Recommended)", "Bigger title, artist, and lyrics strip", 1.25f),
+    CAR_MODE("In-Car / Extra Large", "Maximum legibility optimized for car head units & driving distance", 1.5f),
+}
 

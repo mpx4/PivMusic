@@ -3,8 +3,10 @@ package com.music.bitchord.data.canvas
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -41,6 +43,11 @@ import java.util.Base64
  */
 internal object SpotifyToken {
 
+    private val SPOTIFY_ORIGINS = listOf(
+        "https://open.spotify.com",
+        "https://accounts.spotify.com",
+    )
+
     private const val TAG = "SpotifyToken"
     private const val BRIDGE_NAME = "BitChordSpotifyTokenBridge"
     private const val HARVEST_TIMEOUT_MS = 20_000L
@@ -59,21 +66,6 @@ internal object SpotifyToken {
     @Volatile private var cachedClientToken: String? = null
     @Volatile private var clientTokenExpiresAtMs = 0L
 
-    @Volatile private var currentHarvestWebView: WebView? = null
-    @Volatile var isLoginActive: Boolean = false
-
-    fun cancelHarvest() {
-        runCatching {
-            currentHarvestWebView?.let { wv ->
-                wv.post {
-                    wv.stopLoading()
-                    wv.destroy()
-                }
-            }
-            currentHarvestWebView = null
-        }
-    }
-
     private data class SessionInfo(val clientVersion: String, val deviceId: String)
     private data class HarvestedToken(val token: String, val expiresAt: Long, val clientId: String?)
 
@@ -82,7 +74,6 @@ internal object SpotifyToken {
     }
 
     fun invalidate() {
-        cancelHarvest()
         cachedAccessToken = null
         accessTokenExpiresAtMs = 0L
         cachedClientId = null
@@ -102,10 +93,6 @@ internal object SpotifyToken {
      * enough.
      */
     suspend fun accessToken(): String? {
-        if (isLoginActive) {
-            Log.d(TAG, "Spotify login is currently active; skipping harvest")
-            return null
-        }
         val cookie = AppSettings.spotifySpdcToken.value
         if (cookie.isBlank()) return null
 
@@ -152,7 +139,6 @@ internal object SpotifyToken {
      */
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun harvestViaWebView(context: Context, cookie: String): HarvestedToken? {
-        if (isLoginActive) return null
         val deferred = CompletableDeferred<HarvestedToken?>()
 
         val cookieManager = CookieManager.getInstance().apply {
@@ -165,29 +151,62 @@ internal object SpotifyToken {
         // /api/token request if a live one is already sitting there, leaving
         // the hook with nothing to see — wipe storage so every harvest forces
         // a real mint.
-        runCatching { WebStorage.getInstance().deleteAllData() }
+        // Scoped origin cleanup forces a real token mint without wiping other WebView sessions.
+        runCatching {
+            val storage = WebStorage.getInstance()
+            SPOTIFY_ORIGINS.forEach { storage.deleteOrigin(it) }
+        }
 
+        val pageUrl = java.util.concurrent.atomic.AtomicReference<String?>(null)
         var webView: WebView? = null
         return try {
             webView = WebView(context).apply {
-                currentHarvestWebView = this
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                @Suppress("DEPRECATION")
+                settings.allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                settings.allowUniversalAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                settings.setGeolocationEnabled(false)
                 settings.userAgentString = CANVAS_UA
                 cookieManager.setAcceptThirdPartyCookies(this, true)
-                addJavascriptInterface(TokenBridge(deferred), BRIDGE_NAME)
+                addJavascriptInterface(TokenBridge(deferred) { pageUrl.get() }, BRIDGE_NAME)
 
                 webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): Boolean {
+                        if (!isSpotifyHost(request.url)) {
+                            Log.w(TAG, "blocked non-Spotify WebView navigation during token harvest")
+                            return true
+                        }
+                        return false
+                    }
+
                     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                         super.onPageStarted(view, url, favicon)
-                        view.evaluateJavascript(HOOK_SCRIPT, null)
+                        pageUrl.set(url)
+                        if (isSpotifyUrl(url)) {
+                            view.evaluateJavascript(HOOK_SCRIPT, null)
+                        } else {
+                            view.removeJavascriptInterface(BRIDGE_NAME)
+                        }
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         super.onPageFinished(view, url)
+                        pageUrl.set(url)
                         // Re-assert in case the player navigated client-side
                         // after the onPageStarted injection ran.
-                        view.evaluateJavascript(HOOK_SCRIPT, null)
+                        if (isSpotifyUrl(url)) {
+                            view.evaluateJavascript(HOOK_SCRIPT, null)
+                        } else {
+                            view.removeJavascriptInterface(BRIDGE_NAME)
+                        }
                     }
                 }
                 loadUrl("https://open.spotify.com/")
@@ -203,17 +222,18 @@ internal object SpotifyToken {
                 webView?.stopLoading()
                 webView?.destroy()
             }
-            if (currentHarvestWebView === webView) {
-                currentHarvestWebView = null
-            }
         }
     }
 
     /** Receives raw `/api/token` response bodies from the hooked page. */
-    private class TokenBridge(private val deferred: CompletableDeferred<HarvestedToken?>) {
+    private class TokenBridge(
+        private val deferred: CompletableDeferred<HarvestedToken?>,
+        private val pageUrl: () -> String?,
+    ) {
         @JavascriptInterface
         fun onTokenPayload(payload: String?) {
             if (payload.isNullOrBlank() || deferred.isCompleted) return
+            if (!isSpotifyUrl(pageUrl())) return
             runCatching {
                 val root = json.parseToJsonElement(payload).jsonObject
                 val token = root["accessToken"]?.jsonPrimitive?.contentOrNull
@@ -326,7 +346,7 @@ internal object SpotifyToken {
 
         var lastCode = -1
         val body = runCatching {
-            Http.client.newCall(request).execute().use { response ->
+            Http.transportClient.newCall(request).execute().use { response ->
                 lastCode = response.code
                 if (response.isSuccessful) response.body?.string() else null
             }
@@ -376,7 +396,7 @@ internal object SpotifyToken {
             .header("User-Agent", CANVAS_UA)
             .build()
         val (html, deviceId) = runCatching {
-            Http.client.newCall(request).execute().use { response ->
+            Http.transportClient.newCall(request).execute().use { response ->
                 val body = response.body?.string()
                 val spT = response.headers("Set-Cookie").firstNotNullOfOrNull { header ->
                     Regex("""sp_t=([^;]+)""").find(header)?.groupValues?.get(1)
@@ -407,5 +427,23 @@ internal object SpotifyToken {
         val session = SessionInfo(clientVersion, deviceId ?: java.util.UUID.randomUUID().toString())
         cachedSession = session
         return session
+    }
+
+    internal fun isSpotifyHost(uri: Uri?): Boolean =
+        isAllowedSpotifyHostAndScheme(uri?.scheme, uri?.host, uri?.encodedUserInfo)
+
+    internal fun isSpotifyUrl(url: String?): Boolean {
+        val uri = url?.let { runCatching { java.net.URI(it) }.getOrNull() } ?: return false
+        return isAllowedSpotifyHostAndScheme(uri.scheme, uri.host, uri.rawUserInfo)
+    }
+
+    private fun isAllowedSpotifyHostAndScheme(
+        scheme: String?,
+        rawHost: String?,
+        rawUserInfo: String?,
+    ): Boolean {
+        if (!scheme.equals("https", ignoreCase = true) || !rawUserInfo.isNullOrEmpty()) return false
+        val host = rawHost?.lowercase() ?: return false
+        return host == "spotify.com" || host.endsWith(".spotify.com")
     }
 }

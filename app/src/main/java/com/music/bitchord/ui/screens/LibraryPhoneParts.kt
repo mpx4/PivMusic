@@ -66,7 +66,7 @@ fun libraryLinks(): List<LibraryLink> {
             stringResource(R.string.audio_files_on_device),
             "local:all",
         ),
-        // Opt-in from Settings → Storage: what the song cache is holding from
+        // Controlled by Settings → Storage: what the song cache is holding from
         // YouTube and JioSaavn. See [com.music.bitchord.playback.AudioCache.cachedSongs].
         link(
             Icons.Rounded.Storage,
@@ -107,19 +107,20 @@ fun libraryLinks(): List<LibraryLink> {
 @Composable
 fun libraryDeviceItems(downloadedReleases: List<SavedCollection>): List<ShelfItem> {
     val downloadedPlaylist = stringResource(R.string.downloaded_playlist)
+    val downloadedAlbum = stringResource(R.string.downloaded_album)
     return downloadedReleases.map { release ->
         ShelfItem(
             title = release.title,
             // The credit the release was downloaded with, because this is also
             // what the page it opens bills itself by — see `headerLines`, which
-            // reads the kind and the owner back out of it. Saying "Downloaded
-            // playlist" here instead would make that header read "Downloaded
-            // playlist" over "PLAYLIST • 12 SONGS", and the shelf this card is on
-            // already says where it lives.
-            subtitle = release.subtitle.ifBlank { if (release.playlist) downloadedPlaylist else "" },
+            // reads the kind and the owner back out of it.
+            subtitle = release.subtitle.ifBlank { if (release.playlist) downloadedPlaylist else downloadedAlbum },
             thumbnailUrl = release.thumbnailUrl,
             videoId = null,
-            browseId = Downloads.pageIdFor(release.id),
+            browseId = Downloads.pageIdFor(release),
+            libraryAddedAt = release.addedAt,
+            browseType = if (release.playlist) com.music.bitchord.data.model.BrowseType.PLAYLIST
+                else com.music.bitchord.data.model.BrowseType.ALBUM,
         )
     }
 }

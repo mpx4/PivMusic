@@ -7,6 +7,7 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.ResponseException
 import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestBuilder
@@ -22,6 +23,7 @@ import io.ktor.serialization.kotlinx.json.json
 import com.music.bitchord.data.model.LikeStatus
 import com.music.bitchord.data.model.PlaylistMove
 import com.music.bitchord.data.model.PlaylistPrivacy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,6 +47,8 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 
 /**
  * Minimal Innertube (youtubei) client.
@@ -75,7 +79,19 @@ object Innertube {
     val currentLanguage: String
         get() = com.music.bitchord.data.LocaleTags.ytHl(currentLocaleTag)
 
+    /**
+     * The `gl` for browse, search and radio requests: the country the
+     * listener chose in Settings, or [automaticRegion]. See
+     * [com.music.bitchord.data.ContentCountry].
+     */
     val currentRegion: String
+        get() = com.music.bitchord.data.ContentCountry.chosenOrNull() ?: automaticRegion
+
+    /**
+     * The `gl` derived from the app language only. Stream resolution and play
+     * reports keep it regardless of chosen content country.
+     */
+    val automaticRegion: String
         get() = com.music.bitchord.data.LocaleTags.ytGl(currentLocaleTag)
 
     private val acceptLanguageHeader: String
@@ -83,7 +99,11 @@ object Innertube {
 
     private const val MUSIC_BASE = "https://music.youtube.com/youtubei/v1"
     private const val MUSIC_ORIGIN = "https://music.youtube.com"
+    private const val YOUTUBE_BASE = "https://www.youtube.com/youtubei/v1"
     private const val YOUTUBE_ORIGIN = "https://www.youtube.com"
+    private const val WEB_CLIENT_VERSION = "2.20250101.00.00"
+    private const val WEB_HEATMAP_CLIENT_VERSION = "2.20260708.00.00"
+    private const val WEB_CLIENT_ID = "1"
 
     /**
      * Fallback WEB_REMIX version, used until [SessionScope] reads the live one
@@ -105,6 +125,7 @@ object Innertube {
                 // and a visitor id minted under the old session is not bound to
                 // the new one — see [SessionScope] and [visitorData].
                 scope = null
+                lastScopeRefreshAtMs = 0L
                 visitorData = null
                 visitorDataIsSessionBound = false
                 // The chosen channel belonged to the account that just left.
@@ -227,6 +248,11 @@ object Innertube {
 
     @Volatile
     private var scope: SessionScope? = null
+
+    @Volatile
+    private var lastScopeRefreshAtMs: Long = 0L
+
+    private const val SCOPE_REFRESH_COOLDOWN_MS = 15_000L
 
     private val scopeLock = Mutex()
 
@@ -362,41 +388,56 @@ object Innertube {
         val session = cookie ?: return
         if (scope != null) return
         scopeLock.withLock {
-            if (scope != null || cookie != session) return
-            runCatching { fetchSessionScope(session) }
-                .onFailure { Log.w(TAG, "could not read the session scope: ${it.message}") }
-                .getOrNull()
-                ?.let { fresh ->
-                    // A login/profile switch can happen while the shell is in
-                    // flight. Never install the old cookie's answer under the
-                    // new one: that is a guaranteed 401 and, worse, can credit
-                    // a play to the profile that just left.
-                    if (cookie != session) {
-                        Log.d(TAG, "discarding a session scope from an account that is no longer active")
-                        return@let
-                    }
-                    scope = fresh
-                    channelOverride?.let { selected ->
-                        if (selected.pageId != fresh.pageId || selected.dataSyncId != fresh.dataSyncId) {
-                            Log.w(TAG, "server shell identity differs from selected profile; retaining override")
-                        }
-                    }
-                    Log.d(
-                        TAG,
-                        "session scope: authUser=${fresh.authUser} " +
-                            "pageId=${fresh.pageId ?: "none"} " +
-                            "dataSyncId=${if (fresh.dataSyncId != null) "present" else "none"} " +
-                            "cver=${fresh.clientVersion ?: WEB_REMIX_VERSION}",
-                    )
-                }
+            ensureSessionScopeLocked(session, forceRefresh = false)
         }
     }
 
-    /** Re-read request context once after an authenticated rejection. */
+    /** Re-read request context once after an authenticated rejection, guarded by a cooldown. */
     suspend fun refreshSessionScope() {
-        if (cookie == null) return
-        scopeLock.withLock { scope = null }
-        ensureSessionScope()
+        val session = cookie ?: return
+        scopeLock.withLock {
+            val now = System.currentTimeMillis()
+            if (now - lastScopeRefreshAtMs < SCOPE_REFRESH_COOLDOWN_MS) {
+                return
+            }
+            scope = null
+            ensureSessionScopeLocked(session, forceRefresh = true)
+        }
+    }
+
+    private suspend fun ensureSessionScopeLocked(session: String, forceRefresh: Boolean) {
+        if ((!forceRefresh && scope != null) || cookie != session) return
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && lastScopeRefreshAtMs != 0L && now - lastScopeRefreshAtMs < SCOPE_REFRESH_COOLDOWN_MS) {
+            return
+        }
+        lastScopeRefreshAtMs = now
+        runCatching { fetchSessionScope(session) }
+            .onFailure { Log.w(TAG, "could not read the session scope: ${it.message}") }
+            .getOrNull()
+            ?.let { fresh ->
+                // A login/profile switch can happen while the shell is in
+                // flight. Never install the old cookie's answer under the
+                // new one: that is a guaranteed 401 and, worse, can credit
+                // a play to the profile that just left.
+                if (cookie != session) {
+                    Log.d(TAG, "discarding a session scope from an account that is no longer active")
+                    return@let
+                }
+                scope = fresh
+                channelOverride?.let { selected ->
+                    if (selected.pageId != fresh.pageId || selected.dataSyncId != fresh.dataSyncId) {
+                        Log.w(TAG, "server shell identity differs from selected profile; retaining override")
+                    }
+                }
+                Log.d(
+                    TAG,
+                    "session scope: authUser=${fresh.authUser} " +
+                        "pageId=${fresh.pageId ?: "none"} " +
+                        "dataSyncId=${if (fresh.dataSyncId != null) "present" else "none"} " +
+                        "cver=${fresh.clientVersion ?: WEB_REMIX_VERSION}",
+                )
+            }
     }
 
     /**
@@ -493,11 +534,49 @@ object Innertube {
      * user has typed past stops here instead of retrying on behalf of a query
      * nobody is waiting for.
      */
+    @Volatile
+    private var rateLimitedUntilMs: Long = 0L
+
+    private val consecutive429s = AtomicInteger(0)
+
+    /** True when [error] represents an HTTP 429 / rate-limit rejection. */
+    fun isRateLimitedError(error: Throwable): Boolean {
+        if (error is ResponseException && error.response.status.value == 429) return true
+        val msg = error.message.orEmpty()
+        return msg.contains("429") || msg.contains("Too Many Requests", ignoreCase = true)
+    }
+
+    /** Remaining rate-limit cooldown in milliseconds, or 0 if clear. */
+    fun rateLimitRemainingMs(now: Long = System.currentTimeMillis()): Long =
+        (rateLimitedUntilMs - now).coerceAtLeast(0L)
+
+    private fun parseRetryAfterMs(error: ResponseException): Long? {
+        val seconds = error.response.headers["Retry-After"]?.trim()?.toLongOrNull() ?: return null
+        if (seconds <= 0L) return null
+        return (seconds * 1_000L).coerceIn(2_000L, 120_000L)
+    }
+
+    private fun recordRateLimit(error: ResponseException) {
+        val streak = consecutive429s.incrementAndGet().coerceAtMost(4)
+        val exp = (5_000L shl (streak - 1)).coerceAtMost(120_000L)
+        val base = parseRetryAfterMs(error) ?: exp
+        val waitMs = (base + Random.nextLong(250L, 1_000L)).coerceAtMost(120_000L)
+        val target = System.currentTimeMillis() + waitMs
+        if (target > rateLimitedUntilMs) rateLimitedUntilMs = target
+        Log.w(TAG, "Innertube rate-limited (429); backing off ${waitMs}ms")
+    }
+
     private suspend fun <T> withRetry(attempts: Int = 3, block: suspend () -> T): T {
+        val remaining = rateLimitRemainingMs()
+        if (remaining in 1L..5_000L) {
+            delay(remaining)
+        }
         var backoff = 500L
         repeat(attempts - 1) {
             try {
-                return block()
+                return block().also { consecutive429s.set(0) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: HttpRequestTimeoutException) {
                 // Not weather, and not worth repeating. A timeout is this app's
                 // own decision that the request had long enough — so trying it
@@ -511,19 +590,39 @@ object Innertube {
                 // the caller move to the next one.
                 Log.d(TAG, "not retrying, request timed out: ${e.message}")
                 throw e
+            } catch (e: ResponseException) {
+                val status = e.response.status.value
+                if (status == 429) {
+                    recordRateLimit(e)
+                    throw e
+                }
+                if (status in 400..499) {
+                    throw e
+                }
+                Log.d(TAG, "retrying server error ($status): ${e.message}")
             } catch (e: IOException) {
                 Log.d(TAG, "retrying: ${e.message}")
             }
-            delay(backoff)
+            delay(backoff + Random.nextLong(50L, 250L))
             backoff *= 2
         }
-        return block()
+        return try {
+            block().also { consecutive429s.set(0) }
+        } catch (e: ResponseException) {
+            if (e.response.status.value == 429) recordRateLimit(e)
+            throw e
+        }
     }
 
     // ---- Public API ---------------------------------------------------------
 
-    suspend fun browse(browseId: String, params: String? = null): JsonObject =
-        postMusic("browse") {
+    suspend fun browse(
+        browseId: String,
+        params: String? = null,
+        language: String? = null,
+        canRequest: (() -> Boolean)? = null,
+    ): JsonObject =
+        postMusic("browse", language = language, canRequest = canRequest) {
             put("browseId", browseId)
             params?.let { put("params", it) }
         }
@@ -534,11 +633,12 @@ object Innertube {
      * query parameters rather than in the body, and answers with a bare
      * continuation envelope carrying the same row renderers.
      */
-    suspend fun browseContinuation(token: String): JsonObject = postMusic(
+    suspend fun browseContinuation(token: String, canRequest: (() -> Boolean)? = null): JsonObject = postMusic(
         endpoint = "browse",
         // The web client passes the token in the body and the older query-string
         // form is still honoured; both are sent so either is enough.
         query = mapOf("ctoken" to token, "continuation" to token, "type" to "next"),
+        canRequest = canRequest,
     ) {
         put("continuation", token)
     }
@@ -596,10 +696,42 @@ object Innertube {
      * The watch queue that YouTube Music would play after [videoId] — the
      * "RDAMVM" radio mix. Used to keep AutoPlay going past the last track.
      */
-    suspend fun next(videoId: String): JsonObject = postMusic("next") {
-        put("videoId", videoId)
-        put("playlistId", "RDAMVM$videoId")
+    suspend fun next(videoId: String? = null, playlistId: String? = null): JsonObject = postMusic("next") {
+        videoId?.let { put("videoId", it) }
+        val pId = playlistId ?: videoId?.let { "RDAMVM$it" }
+        pId?.let { put("playlistId", it) }
         put("isAudioOnly", true)
+    }
+
+    /**
+     * Plain youtube.com watch page `next`, used for its "Most replayed" heat
+     * markers (`macroMarkersListEntity`). Anonymous on purpose so no watch-page
+     * visit lands in the listener's history.
+     */
+    suspend fun webNext(videoId: String): JsonObject = withRetry(attempts = 2) {
+        client.post("$YOUTUBE_ORIGIN/youtubei/v1/next") {
+            contentType(ContentType.Application.Json)
+            parameter("prettyPrint", "false")
+            header("User-Agent", WEB_USER_AGENT)
+            header("Origin", YOUTUBE_ORIGIN)
+            header("Referer", "$YOUTUBE_ORIGIN/")
+            header("X-YouTube-Client-Name", WEB_CLIENT_ID)
+            header("X-YouTube-Client-Version", WEB_HEATMAP_CLIENT_VERSION)
+            header("Accept-Language", acceptLanguageHeader)
+            setBody(
+                buildJsonObject {
+                    putJsonObject("context") {
+                        putJsonObject("client") {
+                            put("clientName", "WEB")
+                            put("clientVersion", WEB_HEATMAP_CLIENT_VERSION)
+                            put("hl", currentLanguage)
+                            put("gl", currentRegion)
+                        }
+                    }
+                    put("videoId", videoId)
+                },
+            )
+        }.body<JsonObject>()
     }
 
     /** Timed caption transcript used as a last-resort lyrics source. */
@@ -652,6 +784,45 @@ object Innertube {
         postMusicAnonymous("search") {
             put("query", query)
         }
+
+    /**
+     * Anonymous YouTube `WEB` search constrained to active live broadcasts
+     * (`params = "EgJAAQ=="` — YouTube's Live filter), used to discover 24/7
+     * music stations and artist stations for the Radio tab.
+     */
+    suspend fun searchLiveYouTube(query: String): JsonObject = withRetry {
+        client.post("$YOUTUBE_BASE/search") {
+            contentType(ContentType.Application.Json)
+            parameter("prettyPrint", "false")
+            header("X-Origin", YOUTUBE_ORIGIN)
+            header("Origin", YOUTUBE_ORIGIN)
+            header("Referer", "$YOUTUBE_ORIGIN/")
+            header("User-Agent", WEB_USER_AGENT)
+            header("X-YouTube-Client-Name", WEB_CLIENT_ID)
+            header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
+            header("Accept-Language", acceptLanguageHeader)
+            visitorData?.let { header("X-Goog-Visitor-Id", it) }
+            setBody(
+                buildJsonObject {
+                    putJsonObject("context") {
+                        putJsonObject("client") {
+                            put("clientName", "WEB")
+                            put("clientVersion", WEB_CLIENT_VERSION)
+                            put("hl", currentLanguage)
+                            put("gl", currentRegion)
+                            visitorData?.let { put("visitorData", it) }
+                        }
+                        putJsonObject("user") {
+                            put("lockedSafetyMode", false)
+                        }
+                        putJsonObject("request") { put("useSsl", true) }
+                    }
+                    put("query", query)
+                    put("params", "EgJAAQ==")
+                },
+            )
+        }.body<JsonObject>()
+    }
 
     /** The stats endpoints a player response nominates for one playback. */
     data class PlaybackTracking(
@@ -807,7 +978,7 @@ object Innertube {
             parameter("cos", "Windows")
             parameter("cosver", "10.0")
             parameter("hl", currentLanguage.replace('-', '_'))
-            parameter("cr", currentRegion)
+            parameter("cr", automaticRegion)
             extras()
             statsHeaders(session)
         }.status.value
@@ -950,9 +1121,10 @@ object Innertube {
         privacy: PlaylistPrivacy,
         description: String? = null,
         videoIds: List<String> = emptyList(),
+        canCreate: (() -> Boolean)? = null,
     ): String {
         requireSession()
-        val response = postMusic("playlist/create") {
+        val response = postMusic("playlist/create", canRequest = canCreate, retryNetwork = canCreate == null) {
             put("title", title)
             put("description", description.orEmpty())
             put("privacyStatus", privacy.apiValue)
@@ -982,10 +1154,11 @@ object Innertube {
      */
     private suspend fun editPlaylist(
         playlistId: String,
+        canRequest: (() -> Boolean)? = null,
         actions: JsonArrayBuilder.() -> Unit,
     ): JsonObject {
         requireSession()
-        val response = postMusic("browse/edit_playlist") {
+        val response = postMusic("browse/edit_playlist", canRequest = canRequest) {
             // The edit endpoint takes the raw id; `VL` is the browse prefix.
             put("playlistId", playlistId.removePrefix("VL"))
             putJsonArray("actions", actions)
@@ -1011,12 +1184,13 @@ object Innertube {
      * Absences are normal and not an error — the add still happened; only the
      * id for undoing it is unknown.
      */
-    suspend fun addToPlaylist(playlistId: String, videoIds: List<String>): Map<String, String> {
-        val response = editPlaylist(playlistId) {
+    suspend fun addToPlaylist(playlistId: String, videoIds: List<String>, canRequest: (() -> Boolean)? = null): Map<String, String> {
+        val response = editPlaylist(playlistId, canRequest) {
             videoIds.forEach { videoId ->
                 addJsonObject {
                     put("action", "ACTION_ADD_VIDEO")
                     put("addedVideoId", videoId)
+                    put("dedupeOption", "DEDUPE_OPTION_SKIP")
                 }
             }
         }
@@ -1036,35 +1210,19 @@ object Innertube {
     }
 
     /**
-     * Queries which of the user's playlists currently contain [videoId] using
-     * YouTube Music's native get_add_to_playlist endpoint.
-     * Returns the set of playlist IDs where [containsSelectedVideos] is "ALL".
+     * Reads the membership state of the destinations returned for a single track.
      */
-    suspend fun getPlaylistsContaining(videoId: String): Set<String> {
+    suspend fun getPlaylistMembership(
+        videoId: String,
+        canRequest: (() -> Boolean)? = null,
+    ): Map<String, Boolean?> {
         requireSession()
-        val response = postMusic("playlist/get_add_to_playlist") {
+        val response = postMusic("playlist/get_add_to_playlist", canRequest = canRequest) {
             putJsonArray("videoIds") {
                 add(videoId)
             }
         }
-        val contents = response["contents"]
-        val addToPlaylistRenderer = when (contents) {
-            is JsonObject -> contents["addToPlaylistRenderer"] as? JsonObject
-            is JsonArray -> contents.mapNotNull { (it as? JsonObject)?.get("addToPlaylistRenderer") as? JsonObject }.firstOrNull()
-            else -> null
-        }
-        val playlists = (addToPlaylistRenderer?.get("playlists") as? JsonArray).orEmpty()
-        val result = mutableSetOf<String>()
-        for (item in playlists) {
-            val option = (item as? JsonObject)?.get("playlistAddToOptionRenderer") as? JsonObject
-                ?: item as? JsonObject ?: continue
-            val playlistId = (option["playlistId"] as? JsonPrimitive)?.contentOrNull ?: continue
-            val containsSelected = (option["containsSelectedVideos"] as? JsonPrimitive)?.contentOrNull
-            if (containsSelected.equals("ALL", ignoreCase = true)) {
-                result.add(playlistId.removePrefix("VL"))
-            }
-        }
-        return result
+        return InnertubeParser.parsePlaylistMembership(response)
     }
 
     /**
@@ -1072,8 +1230,8 @@ object Innertube {
      * id: the same track added twice is two entries, and only the pair says
      * which of them to drop.
      */
-    suspend fun removeFromPlaylist(playlistId: String, entries: List<Pair<String, String>>) {
-        editPlaylist(playlistId) {
+    suspend fun removeFromPlaylist(playlistId: String, entries: List<Pair<String, String>>, canRequest: (() -> Boolean)? = null) {
+        editPlaylist(playlistId, canRequest) {
             entries.forEach { (setVideoId, videoId) ->
                 addJsonObject {
                     put("action", "ACTION_REMOVE_VIDEO")
@@ -1122,6 +1280,9 @@ object Innertube {
     private suspend fun postMusic(
         endpoint: String,
         query: Map<String, String> = emptyMap(),
+        language: String? = null,
+        canRequest: (() -> Boolean)? = null,
+        retryNetwork: Boolean = true,
         bodyExtras: JsonObjectBuilder.() -> Unit,
     ): JsonObject {
         // This is the common authenticated request path: Home, Library,
@@ -1130,30 +1291,42 @@ object Innertube {
         // a special case implemented by whichever screen happened to open.
         if (cookie != null) ensureSessionScope()
         val session = scope
+        val requestCookie = cookie
+        val requestAuthUser = authUserFor(session)
+        val requestPageId = pageIdFor(session)
+        val requestDataSyncId = dataSyncIdFor(session)
+        check(canRequest?.invoke() != false) { "The active YouTube Music profile changed" }
         val clientVersion = webRemixVersion
-        val response = withRetry {
+        val effectiveLanguage = language ?: currentLanguage
+        val effectiveAcceptLanguage = if (language != null && language != currentLanguage) {
+            com.music.bitchord.data.LocaleTags.acceptLanguage(language)
+        } else {
+            acceptLanguageHeader
+        }
+        val request: suspend () -> JsonObject = {
             client.post("$MUSIC_BASE/$endpoint") {
                 contentType(ContentType.Application.Json)
                 parameter("prettyPrint", "false")
-                parameter("hl", currentLanguage)
-                header("Accept-Language", acceptLanguageHeader)
+                parameter("hl", effectiveLanguage)
+                header("Accept-Language", effectiveAcceptLanguage)
                 query.forEach { (key, value) -> parameter(key, value) }
                 header("X-Origin", MUSIC_ORIGIN)
                 header("Origin", MUSIC_ORIGIN)
                 header("Referer", "$MUSIC_ORIGIN/")
+                header("User-Agent", WEB_USER_AGENT)
                 // Stats pings are only honoured for a session Google recognises
                 // as a real client, so identify as one here too — the visitor
                 // id is minted on the first call and reused for the session.
                 header("X-YouTube-Client-Name", WEB_REMIX_CLIENT_ID)
                 header("X-YouTube-Client-Version", clientVersion)
                 visitorData?.let { header("X-Goog-Visitor-Id", it) }
-                cookie?.let { c ->
+                requestCookie?.let { c ->
                     header("Cookie", c)
                     // Which account in the jar, and which brand channel of it.
                     // Both were fixed at "the first one" before — see
                     // [SessionScope].
-                    header("X-Goog-AuthUser", authUserFor(session))
-                    pageIdFor(session)?.let { header("X-Goog-PageId", it) }
+                    header("X-Goog-AuthUser", requestAuthUser)
+                    requestPageId?.let { header("X-Goog-PageId", it) }
                     sapisidFrom(c)?.let { header("Authorization", sapisidHash(it)) }
                 }
                 setBody(
@@ -1162,7 +1335,7 @@ object Innertube {
                             putJsonObject("client") {
                                 put("clientName", "WEB_REMIX")
                                 put("clientVersion", clientVersion)
-                                put("hl", currentLanguage)
+                                put("hl", effectiveLanguage)
                                 put("gl", currentRegion)
                                 visitorData?.let { put("visitorData", it) }
                             }
@@ -1173,7 +1346,7 @@ object Innertube {
                                 // `onBehalfOfUser` it cannot tie to the cookie
                                 // with 401, so a guess here would take the
                                 // whole app down rather than just history.
-                                dataSyncIdFor(session)?.let { put("onBehalfOfUser", it) }
+                                requestDataSyncId?.let { put("onBehalfOfUser", it) }
                             }
                             putJsonObject("request") { put("useSsl", true) }
                         }
@@ -1182,6 +1355,7 @@ object Innertube {
                 )
             }.body<JsonObject>()
         }
+        val response = if (retryNetwork) withRetry { request() } else request()
 
         if (visitorData == null) {
             visitorData = response["responseContext"]?.jsonObject
@@ -1209,6 +1383,7 @@ object Innertube {
                 header("X-Origin", MUSIC_ORIGIN)
                 header("Origin", MUSIC_ORIGIN)
                 header("Referer", "$MUSIC_ORIGIN/")
+                header("User-Agent", WEB_USER_AGENT)
                 header("X-YouTube-Client-Name", WEB_REMIX_CLIENT_ID)
                 header("X-YouTube-Client-Version", clientVersion)
                 header("Accept-Language", acceptLanguageHeader)

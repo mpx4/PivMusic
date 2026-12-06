@@ -1,7 +1,21 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.player
 
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
 import com.music.bitchord.data.canvas.CanvasArtwork
@@ -10,16 +24,27 @@ import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.lyrics.LyricsSource
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppDesignStyle
+import com.music.bitchord.data.settings.CanvasProvider
+import com.music.bitchord.data.settings.CoverAnimationMode
 import com.music.bitchord.data.settings.AudioQuality
+import com.music.bitchord.data.settings.AutomixPerformanceMode
 import com.music.bitchord.data.settings.FullscreenArtworkLyricsStyle
 import com.music.bitchord.data.settings.PlayerLayoutMode
 import com.music.bitchord.data.settings.LastPlayerScreen
+import com.music.bitchord.data.settings.PlayerWaveStyle
 import com.music.bitchord.data.settings.SmartAnalysis
+import com.music.bitchord.data.settings.TrackAudioWaveform
 import com.music.bitchord.data.settings.MixBlend
 import com.music.bitchord.data.settings.TransitionWindow
+import com.music.bitchord.data.settings.VideoQuality
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+
+private val noCoverChange = MutableStateFlow<CoverTrackChange?>(null)
+private val defaultCoverAnimation = MutableStateFlow(CoverAnimationMode.NONE)
+private val defaultCanvasProviderOrder = MutableStateFlow(CanvasProvider.defaultOrder)
+private val emptySpotifySpdcToken = MutableStateFlow("")
 
 /**
  * Everything the player takes from the application it is drawn in.
@@ -32,6 +57,8 @@ import kotlinx.coroutines.flow.StateFlow
  * [PlayerPlatform.install] before the player is first drawn.
  */
 interface PlayerHost {
+    val coverTrackChange: StateFlow<CoverTrackChange?> get() = noCoverChange
+    val automixStudio: AutomixStudio? get() = null
     val settings: PlayerSettingsSource
 
     /** A Canvas already settled for [song], without a lookup. */
@@ -43,6 +70,52 @@ interface PlayerHost {
     /** The looping clip over the cover, decoded however this platform decodes video. */
     @Composable
     fun CanvasVideo(spec: CanvasVideoSpec, modifier: Modifier)
+
+    /**
+     * Whether this platform shows a music video's picture over the playing
+     * audio. False keeps every video surface out of the player altogether.
+     */
+    val musicVideoSupported: Boolean get() = false
+
+    /** Whether this platform supports Picture-in-Picture. */
+    /** Whether this platform supports Picture-in-Picture for music videos. */
+    val pipSupported: Boolean get() = false
+
+    /** Whether the host window is currently presented in Picture-in-Picture mode. */
+    val inPictureInPicture: StateFlow<Boolean> get() = NotInPictureInPicture
+
+    /** Enters Picture-in-Picture mode for music video. Returns true if successful. */
+    fun enterPip(): Boolean = false
+
+    /**
+     * The playing music video's picture, fitted into these bounds ([fit]) or
+     * cropped to fill them. Draws nothing until a frame of [videoId] has
+     * landed, reported through [onRenderedChanged], so the caller keeps its
+     * still artwork under it until then.
+     */
+    @Composable
+    fun MusicVideo(
+        videoId: String,
+        fit: Boolean,
+        onRenderedChanged: (Boolean) -> Unit,
+        modifier: Modifier,
+        bottomFade: Float,
+    ) = Unit
+
+    /** Whether [videoId] shows its picture, rather than playing as audio by the listener's choice. */
+    fun showsMusicVideoPicture(videoId: String): Boolean = true
+
+    /** Videos known to have no playable picture in this session (reactive for UI fallback). */
+    val musicVideoNoPictureIds: StateFlow<Set<String>> get() = EmptyStringSet
+
+    /** The playing music video's width over its height. */
+    val musicVideoAspect: StateFlow<Float> get() = DefaultVideoAspect
+
+    /** The heights the playing music video offers, and which one is held. */
+    val musicVideoQuality: StateFlow<MusicVideoQualityUi> get() = NoVideoQuality
+
+    /** Holds the picture at [height] from now on, or lets it choose with null. Remembered. */
+    fun setMusicVideoQuality(height: Int?) = Unit
 
     /**
      * Artwork for [song], resolving covers that live inside a remote file
@@ -103,14 +176,14 @@ interface PlayerHost {
 
     /** The full signal-chain readout, opened from the output drawer. */
     @Composable
-    fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit)
+    fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit, accentColor: Color? = null)
 
     /** Casting to a network receiver. Absent, and so never drawn, where the platform has none. */
     val castState: StateFlow<CastUi> get() = NoCast
 
     /** The device picker the output drawer's Cast row opens, in the pipeline dialog's card. */
     @Composable
-    fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit) = Unit
+    fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit, accentColor: Color?)
 
     /**
      * Whether lines can be put on a share card here. False hides the pick mode
@@ -124,9 +197,72 @@ interface PlayerHost {
      */
     @Composable
     fun LyricsShareSheet(hazeState: HazeState, request: LyricsShareRequest, onDismiss: () -> Unit) = Unit
+
+    /**
+     * Provides a performance-paced backdrop source modifier for the player content
+     * behind modal overlays (Audio options, Audio Pipeline, etc.) so overlays sample
+     * only the layer underneath them.
+     */
+    @Composable
+    fun ProvidePlayerOverlayBackdrop(
+        overlayActive: Boolean,
+        isPlaying: Boolean,
+        liveCanvasVisible: Boolean,
+        trackKey: String,
+        content: @Composable (backdropSourceModifier: Modifier) -> Unit,
+    ) {
+        content(Modifier)
+    }
+
+    /**
+     * Returns a Liquid Glass modal surface modifier when Liquid Glass is active
+     * and dynamic blur is permitted, or `null` to fall back to Haze/solid tinting.
+     */
+    @Composable
+    fun playerModalGlassModifier(
+        shape: CornerBasedShape,
+        accentColor: Color?,
+        freezeGeometry: () -> Boolean = { false },
+    ): Modifier? = null
+
+    /**
+     * Returns a lightweight Liquid Glass modifier for always-visible player controls
+     * (top bar buttons, bottom quality pill, action pill) when Liquid Glass is enabled,
+     * or `null` when disabled or unsupported.
+     */
+    @Composable
+    fun playerControlGlassModifier(
+        shape: CornerBasedShape,
+        accentColor: Color? = null,
+        showBorder: Boolean = true,
+    ): Modifier? = null
+
+    /** Spoken-word (podcast & audiobook) playback speed multiplier. */
+    val playbackSpeed: StateFlow<Float> get() = DefaultPlaybackSpeed
+
+    /** Updates spoken-word playback speed multiplier. */
+    fun setPlaybackSpeed(speed: Float) = Unit
+
+    /** Whether video stream mode is enabled for podcast episodes (vs calm artwork). */
+    val podcastVideoEnabled: StateFlow<Boolean> get() = DefaultPodcastVideoDisabled
+
+    /** Updates podcast episode video toggle state. */
+    fun setPodcastVideoEnabled(enabled: Boolean) = Unit
+
+    /** On-device episode played percentage per videoId (0..100). */
+    val episodePlayedPercent: StateFlow<Map<String, Int>> get() = DefaultEmptyEpisodePlayed
+
+    /** On-device episode saved playback position in ms per videoId. */
+    val episodePositionMs: StateFlow<Map<String, Long>> get() = DefaultEmptyEpisodePositions
 }
 
+private val DefaultPlaybackSpeed = MutableStateFlow(1.0f)
+private val DefaultPodcastVideoDisabled = MutableStateFlow(false)
+private val DefaultEmptyEpisodePlayed = MutableStateFlow<Map<String, Int>>(emptyMap())
+private val DefaultEmptyEpisodePositions = MutableStateFlow<Map<String, Long>>(emptyMap())
+
 private val NoCast = MutableStateFlow(CastUi())
+private val NotInPictureInPicture = MutableStateFlow(false)
 
 /** What the output drawer needs to know about casting to draw its row. */
 data class CastUi(
@@ -152,26 +288,38 @@ object PlayerPlatform {
 
 /** The settings the player reads, named and typed as the phone's AppSettings has them. */
 interface PlayerSettingsSource {
+    val coverAnimation: StateFlow<CoverAnimationMode> get() = defaultCoverAnimation
     val animatedCanvas: StateFlow<Boolean>
     val audioQualityCellular: StateFlow<AudioQuality>
     val audioQualityWifi: StateFlow<AudioQuality>
     val canvasOverCellular: StateFlow<Boolean>
     val fullBleedArtwork: StateFlow<Boolean>
     val hideSongStatus: StateFlow<Boolean>
+    val hideLyricsPreview: StateFlow<Boolean> get() = MutableStateFlow(false)
     val hideVolumeBar: StateFlow<Boolean>
     val lastPlayerScreen: StateFlow<LastPlayerScreen>
     val legacyMeshGradient: StateFlow<Boolean>
+    val liveBlur: StateFlow<Boolean> get() = MutableStateFlow(false)
     val lyricsBlur: StateFlow<Boolean>
     val lyricsOffsetMs: StateFlow<Int>
     val lyricsSourceOrder: StateFlow<List<LyricsSource>>
     val meteredConnection: StateFlow<Boolean?>
     val preferUsbDac: StateFlow<Boolean>
     val prioritizeSpotifyCanvas: StateFlow<Boolean>
+    val canvasProviderOrder: StateFlow<List<CanvasProvider>> get() = defaultCanvasProviderOrder
+    val spotifySpdcToken: StateFlow<String> get() = emptySpotifySpdcToken
     val reduceAnimation: StateFlow<Boolean>
+    val disableInfiniteLoops: StateFlow<Boolean> get() = reduceAnimation
+    val idleAnimationFrameMs: StateFlow<Long> get() = ZERO_IDLE_FRAME_MS
+    val playerAnimationSpeed: StateFlow<Float> get() = DEFAULT_PLAYER_ANIMATION_SPEED
     val reduceDynamicBlur: StateFlow<Boolean>
+    val liquidGlass: StateFlow<Boolean> get() = DEFAULT_LIQUID_GLASS
+    val liquidGlassIntensity: StateFlow<Float> get() = DEFAULT_LIQUID_GLASS_INTENSITY
     val showNerdStats: StateFlow<Boolean>
     val smartAnalysis: StateFlow<SmartAnalysis>
     val smartFadeEnabled: StateFlow<Boolean>
+    val automixPerformance: StateFlow<AutomixPerformanceMode>? get() = null
+    val automixTempoMatching: StateFlow<Boolean>? get() = null
     /** True only while an analysed Automix transition is audibly mixing two tracks. */
     val smartMixInProgress: StateFlow<Boolean>
     /** The Automix blend in flight, for the scrubber's beat glow; null between blends. */
@@ -183,13 +331,46 @@ interface PlayerSettingsSource {
     val versionAlignmentInProgress: StateFlow<Boolean>
     val appDesignStyle: StateFlow<AppDesignStyle>
     val playerLayoutMode: StateFlow<PlayerLayoutMode>
+    val playerInterfaceStyle: StateFlow<com.music.bitchord.data.settings.PlayerInterfaceStyle> get() = MutableStateFlow(com.music.bitchord.data.settings.PlayerInterfaceStyle.WAVEPLAY)
+    val playerWaveStyle: StateFlow<PlayerWaveStyle> get() = DEFAULT_PLAYER_WAVE_STYLE
+    val playerElasticConfig: StateFlow<com.music.bitchord.data.settings.PlayerElasticConfig> get() = DEFAULT_PLAYER_ELASTIC_CONFIG
+    val activeTrackWaveform: StateFlow<TrackAudioWaveform?> get() = EMPTY_TRACK_WAVEFORM
+    val liveAudioLevel: StateFlow<Float> get() = ZERO_AUDIO_LEVEL
     val fullscreenArtworkLyricsStyle: StateFlow<FullscreenArtworkLyricsStyle>
     val enableBreathingAura: StateFlow<Boolean>
+    val videoQuality: StateFlow<com.music.bitchord.data.settings.VideoQuality> get() = MutableStateFlow(com.music.bitchord.data.settings.VideoQuality.AUTO)
+    val landscapeFontScale: StateFlow<com.music.bitchord.data.settings.LandscapeFontScale> get() = MutableStateFlow(com.music.bitchord.data.settings.LandscapeFontScale.LARGE)
+    val videoFullBleed: StateFlow<Boolean> get() = MutableStateFlow(true)
+    val videoFill: StateFlow<Boolean> get() = MutableStateFlow(false)
 
+    fun setVideoQuality(value: com.music.bitchord.data.settings.VideoQuality) {}
+    fun setLandscapeFontScale(value: com.music.bitchord.data.settings.LandscapeFontScale) {}
+    fun setVideoFullBleed(value: Boolean) {}
+    fun setVideoFill(value: Boolean) {}
     fun setLastPlayerScreen(value: LastPlayerScreen)
     fun setLyricsOffsetMs(value: Int)
     fun setFullscreenArtworkLyricsStyle(value: FullscreenArtworkLyricsStyle)
+    fun setPlayerInterfaceStyle(value: com.music.bitchord.data.settings.PlayerInterfaceStyle) {}
+    fun setPlayerWaveStyle(value: PlayerWaveStyle) {}
+    fun setPlayerElasticConfig(value: com.music.bitchord.data.settings.PlayerElasticConfig) {}
+    fun requestTrackWaveform(trackId: String, durationMs: Long) {}
+    fun setAnimatedCanvas(value: Boolean) {}
+    fun setFullBleedArtwork(value: Boolean) {}
+    val tapArtworkToToggleFullScreen: StateFlow<Boolean> get() = MutableStateFlow(true)
+    fun setTapArtworkToToggleFullScreen(value: Boolean) {}
+    fun setSmartFadeEnabled(value: Boolean) {}
+    fun setAutomixPerformance(value: AutomixPerformanceMode) {}
+    fun setAutomixTempoMatching(value: Boolean) {}
 }
+
+private val DEFAULT_PLAYER_ANIMATION_SPEED = MutableStateFlow(1.0f)
+private val DEFAULT_LIQUID_GLASS = MutableStateFlow(false)
+private val DEFAULT_LIQUID_GLASS_INTENSITY = MutableStateFlow(0.75f)
+private val ZERO_IDLE_FRAME_MS = MutableStateFlow(0L)
+private val DEFAULT_PLAYER_WAVE_STYLE = MutableStateFlow(PlayerWaveStyle.AURORA_SILK)
+private val DEFAULT_PLAYER_ELASTIC_CONFIG = MutableStateFlow(com.music.bitchord.data.settings.PlayerElasticConfig())
+private val EMPTY_TRACK_WAVEFORM = MutableStateFlow<TrackAudioWaveform?>(null)
+private val ZERO_AUDIO_LEVEL = MutableStateFlow(0f)
 
 /** The player's name for the installed host's settings, read where AppSettings used to be. */
 internal val PlayerSettings: PlayerSettingsSource
@@ -249,10 +430,117 @@ sealed interface LyricsRomanizationResult {
     data object Unavailable : LyricsRomanizationResult
 }
 
+private val DefaultVideoAspect = MutableStateFlow(16f / 9f)
+private val EmptyStringSet = MutableStateFlow<Set<String>>(emptySet())
+private val NoVideoQuality = MutableStateFlow(MusicVideoQualityUi())
+
+data class MusicVideoQualityUi(
+    /** Every height the loaded video offers, largest first. */
+    val heights: List<Int> = emptyList(),
+    /** The listener's pick, or null for Auto. */
+    val held: Int? = null,
+    /** The height actually on screen. */
+    val activeHeight: Int? = null,
+)
+
+/** How a height is named on screen: the marketing name where there is one, the height otherwise. */
+internal fun videoQualityLabel(height: Int): String = when {
+    height >= 4320 -> "8K"
+    height >= 2160 -> "4K"
+    height >= 1440 -> "2K"
+    height >= 1080 -> "FullHD"
+    height >= 720 -> "HD"
+    else -> "${height}p"
+}
+
+/** Compact quality badge code for compact UI chrome (e.g. `4K`, `2K`, `FHD`, `HD`, `480P`). */
+internal fun videoQualityHeightBadge(height: Int): String = when {
+    height >= 2160 -> "4K"
+    height >= 1440 -> "2K"
+    height >= 1080 -> "FHD"
+    height >= 720 -> "HD"
+    else -> "${height}P"
+}
+
+/** Resolves the pill quality badge combining explicit stream override with global preference. */
+internal fun videoQualityBadge(mvQuality: MusicVideoQualityUi, fallback: VideoQuality): String = when {
+    mvQuality.held != null -> videoQualityHeightBadge(mvQuality.held)
+    fallback.isAuto -> mvQuality.activeHeight?.takeIf { it > 0 }?.let(::videoQualityHeightBadge) ?: fallback.badge
+    else -> fallback.badge
+}
+
+/** Human-readable quality summary for menus and badges (e.g. `Auto · 1080p` or `2160p (4K)`). */
+fun videoQualitySummary(mvQuality: MusicVideoQualityUi, fallback: VideoQuality): String {
+    val held = mvQuality.held
+    if (held != null) {
+        val label = videoQualityLabel(held)
+        return if (label == "${held}p") label else "${held}p · $label"
+    }
+    if (fallback.isAuto) {
+        return mvQuality.activeHeight?.takeIf { it > 0 }?.let { "Auto · ${it}p" } ?: "Auto"
+    }
+    return fallback.label
+}
+
+/** Whether [song]'s picture can be shown here — a music video or live station, on a platform that plays one. */
+internal fun showsMusicVideo(song: Song): Boolean =
+    (song.isVideo || song.isLive) && PlayerPlatform.host.musicVideoSupported &&
+        (song.isLive || PlayerPlatform.host.showsMusicVideoPicture(song.videoId))
+
+/** @see PlayerHost.MusicVideo */
+@Composable
+internal fun MusicVideoSurface(
+    videoId: String,
+    modifier: Modifier = Modifier,
+    fit: Boolean = true,
+    bottomFade: Float = 0f,
+    onRenderedChanged: (Boolean) -> Unit = {},
+) = PlayerPlatform.host.MusicVideo(videoId, fit, onRenderedChanged, modifier, bottomFade)
+
 /** How a clip fills the bounds supplied by its caller. */
 enum class CanvasContentMode {
     CROP,
     FIT_PORTRAIT,
+}
+
+data class CanvasRevealAlpha(val videoAlpha: Float, val coverAlpha: Float)
+
+fun computeCanvasRevealAlpha(
+    reveal: Float,
+    presentationAlpha: Float,
+    underStillCover: Boolean,
+): CanvasRevealAlpha {
+    val t = reveal.coerceIn(0f, 1f)
+    val p = presentationAlpha.coerceIn(0f, 1f)
+    if (!underStillCover) {
+        val a = t * p
+        return CanvasRevealAlpha(videoAlpha = a, coverAlpha = a)
+    }
+    // Video sits behind the still cover in hero mode: ramp video to 1.0 behind
+    // the opaque still cover first (0..0.25), then dissolve the still cover
+    // away (0.25..1.0) so combined SrcOver opacity stays 1.0 throughout.
+    val video = (t / 0.25f).coerceIn(0f, 1f) * p
+    val cover = ((t - 0.25f) / 0.75f).coerceIn(0f, 1f) * p
+    return CanvasRevealAlpha(videoAlpha = video, coverAlpha = cover)
+}
+
+fun isCanvasFrameReady(
+    rendered: Boolean,
+    awaitingFirstFrame: Boolean,
+    awaitingSurfaceRepaint: Boolean,
+    surfaceAvailable: Boolean,
+    viewSize: IntSize,
+    clipAspect: Float,
+    contentMode: CanvasContentMode,
+    portraitRevealBounds: IntSize,
+): Boolean {
+    if (rendered || awaitingFirstFrame || awaitingSurfaceRepaint) return false
+    if (!surfaceAvailable || viewSize.width <= 0 || viewSize.height <= 0) return false
+    val transformed = clipAspect.isFinite() && clipAspect > 0f
+    val portrait = contentMode == CanvasContentMode.FIT_PORTRAIT && transformed && clipAspect < 1f
+    val layoutReady = !portrait ||
+        (portraitRevealBounds != IntSize.Zero && viewSize == portraitRevealBounds)
+    return (contentMode == CanvasContentMode.CROP || transformed) && layoutReady
 }
 
 /** Everything [CanvasArtworkPlayer] is asked, handed to the platform's decoder as one value. */
@@ -272,6 +560,9 @@ class CanvasVideoSpec(
     val bottomFade: Float,
     val bottomFadeEndPx: Float?,
     val pausedForTransition: Boolean,
+    val positionMs: Long = 0L,
+    val isScrubbing: Boolean = false,
+    val underStillCover: Boolean = false,
 )
 
 /**
@@ -296,6 +587,9 @@ fun CanvasArtworkPlayer(
     bottomFade: Float = 0f,
     bottomFadeEndPx: Float? = null,
     pausedForTransition: Boolean = false,
+    positionMs: Long = 0L,
+    isScrubbing: Boolean = false,
+    underStillCover: Boolean = false,
 ) {
     PlayerPlatform.host.CanvasVideo(
         CanvasVideoSpec(
@@ -314,6 +608,9 @@ fun CanvasArtworkPlayer(
             bottomFade = bottomFade,
             bottomFadeEndPx = bottomFadeEndPx,
             pausedForTransition = pausedForTransition,
+            positionMs = positionMs,
+            isScrubbing = isScrubbing,
+            underStillCover = underStillCover,
         ),
         modifier,
     )
@@ -321,6 +618,19 @@ fun CanvasArtworkPlayer(
 
 /** The longest edge of a frame handed to [CanvasArtworkPlayer]'s onFrameCaptured. */
 const val CANVAS_FRAME_CAPTURE_PX = 128
+
+/**
+ * Whether an ambient Canvas clip should actively decode and advance playback.
+ *
+ * Playback runs only while the app is foregrounded, no sheet/panel transition
+ * is in flight, and [isPlaying] is true (from the player transport, or `true`
+ * on always-playing release headers).
+ */
+fun shouldPlayCanvas(
+    foreground: Boolean,
+    pausedForTransition: Boolean,
+    isPlaying: Boolean,
+): Boolean = foreground && !pausedForTransition && isPlaying
 
 /** Media3's repeat modes, by value, so the transport can speak them without Media3. */
 object RepeatModes {
@@ -341,5 +651,16 @@ internal fun rememberRemoteArtworkUrl(song: Song?): String? =
     PlayerPlatform.host.rememberRemoteArtworkUrl(song)
 
 @Composable
-internal fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit) =
-    PlayerPlatform.host.AudioPipelineDialog(hazeState, isPlaying, onDismiss)
+internal fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit, accentColor: Color? = null) =
+    PlayerPlatform.host.AudioPipelineDialog(hazeState, isPlaying, onDismiss, accentColor)
+
+@Composable
+internal fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit, accentColor: Color? = null) =
+    PlayerPlatform.host.CastDialog(hazeState, onDismiss, accentColor)
+
+/**
+ * Reports whether animated Canvas or live Music Video pixels are visibly playing
+ * behind the player's own overlays so the host can keep menu blur live without
+ * waking up static-artwork sheets.
+ */
+val LocalLiveCanvasBackdropReporter = staticCompositionLocalOf<(Boolean) -> Unit> { {} }

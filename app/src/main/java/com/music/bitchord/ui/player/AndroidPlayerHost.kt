@@ -1,16 +1,33 @@
+/*
+ * Copyright (C) 2024-2026 Kushagra Singh and BitChord contributors <https://github.com/kushagrasinghx/BitChord>
+ * Copyright (C) 2026 Shivanshu (code4nigel) <https://github.com/code4nigel/ChordPlay>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 package com.music.bitchord.ui.player
 
 import android.content.Context
 import android.database.ContentObserver
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.canvas.CanvasArtwork
 import com.music.bitchord.data.canvas.CanvasRepository
@@ -20,10 +37,21 @@ import com.music.bitchord.data.lyrics.LocalLyricsStore
 import com.music.bitchord.data.lyrics.LyricsTranslation
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.DockStyle
 import com.music.bitchord.data.settings.LastPlayerScreen
+import com.music.bitchord.playback.AndroidCoverPlayback
+import com.music.bitchord.playback.AndroidAutomixStudio
 import com.music.bitchord.playback.AudioOutputStatus
 import com.music.bitchord.playback.AudioRouting
+import com.music.bitchord.playback.LocalPlaybackVolume
+import com.music.bitchord.playback.LocalVolumeTarget
+import com.music.bitchord.playback.localVolumeTarget
 import com.music.bitchord.playback.cast.CastController
+import com.music.bitchord.ui.components.LocalPlayerOverlayBackdrop
+import com.music.bitchord.ui.components.backdrop.backdrops.rememberPacedPlayerBackdropBinding
+import com.music.bitchord.ui.components.isGlassSupported
+import com.music.bitchord.ui.components.rememberPlayerControlLiquidGlassModifier
+import com.music.bitchord.ui.components.rememberPlayerLiquidGlassSurfaceModifier
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,10 +61,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /**
  * The phone's answers to [PlayerHost]: AppSettings, the Media3 Canvas decoder,
@@ -45,6 +73,8 @@ import kotlin.math.roundToInt
  * moved into the shared module.
  */
 class AndroidPlayerHost(context: Context) : PlayerHost {
+    override val coverTrackChange get() = AndroidCoverPlayback.change
+    override val automixStudio: AutomixStudio get() = AndroidAutomixStudio
     private val app = context.applicationContext
     private val localLyrics = LocalLyricsStore(app)
     override val localLyricsEditingAvailable: Boolean get() = true
@@ -53,27 +83,54 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val main = Handler(Looper.getMainLooper())
 
+    private val liquidGlassFlow: StateFlow<Boolean> = combine(
+        AppSettings.liquidGlass,
+        AppSettings.dockStyle,
+    ) { glass, style ->
+        (glass || style == DockStyle.LIQUID) && isGlassSupported()
+    }.stateIn(
+        scope,
+        SharingStarted.Eagerly,
+        (AppSettings.liquidGlass.value || AppSettings.dockStyle.value == DockStyle.LIQUID) && isGlassSupported(),
+    )
+
     override val settings: PlayerSettingsSource = object : PlayerSettingsSource {
+        override val coverAnimation get() = AppSettings.coverAnimation
         override val animatedCanvas get() = AppSettings.animatedCanvas
         override val audioQualityCellular get() = AppSettings.audioQualityCellular
         override val audioQualityWifi get() = AppSettings.audioQualityWifi
         override val canvasOverCellular get() = AppSettings.canvasOverCellular
         override val fullBleedArtwork get() = AppSettings.fullBleedArtwork
+        override val tapArtworkToToggleFullScreen get() = AppSettings.tapArtworkToToggleFullScreen
         override val hideSongStatus get() = AppSettings.hideSongStatus
+        override val hideLyricsPreview get() = AppSettings.hideLyricsPreview
         override val hideVolumeBar get() = AppSettings.hideVolumeBar
         override val lastPlayerScreen get() = AppSettings.lastPlayerScreen
         override val legacyMeshGradient get() = AppSettings.legacyMeshGradient
+        override val liveBlur get() = AppSettings.liveBlur
         override val lyricsBlur get() = AppSettings.lyricsBlur
         override val lyricsOffsetMs get() = AppSettings.lyricsOffsetMs
         override val lyricsSourceOrder get() = AppSettings.lyricsSourceOrder
         override val meteredConnection get() = AppSettings.meteredConnection
         override val preferUsbDac get() = AppSettings.preferUsbDac
         override val prioritizeSpotifyCanvas get() = AppSettings.prioritizeSpotifyCanvas
+        override val canvasProviderOrder get() = AppSettings.canvasProviderOrder
+        override val spotifySpdcToken get() = AppSettings.spotifySpdcToken
         override val reduceAnimation get() = AppSettings.reduceAnimation
+        override val disableInfiniteLoops get() = AppSettings.disableInfiniteLoops
+        override val idleAnimationFrameMs get() = AppSettings.idleAnimationFrameMs
+        override val playerAnimationSpeed get() = AppSettings.playerAnimationSpeed
         override val reduceDynamicBlur get() = AppSettings.reduceDynamicBlur
+        override val liquidGlass get() = liquidGlassFlow
+        override val liquidGlassIntensity get() = AppSettings.liquidGlassIntensity
         override val showNerdStats get() = AppSettings.showNerdStats
         override val smartAnalysis get() = AppSettings.smartAnalysis
-        override val smartFadeEnabled get() = AppSettings.smartFadeEnabled
+        override val smartFadeEnabled get() = AppSettings.activeSmartFadeEnabled
+        override val automixPerformance get() = AppSettings.automixPerformanceMode
+        override val automixTempoMatching get() = AppSettings.activeAutomixTempoMatching
+        override fun setAutomixPerformance(value: com.music.bitchord.data.settings.AutomixPerformanceMode) =
+            AppSettings.setAutomixPerformanceMode(value)
+        override fun setAutomixTempoMatching(value: Boolean) = AppSettings.setActiveAutomixTempoMatching(value)
         override val smartMixInProgress get() = AppSettings.smartMixInProgress
         override val smartMixBlend get() = AppSettings.smartMixBlend
         override val smartTransitionWindow get() = AppSettings.smartTransitionWindow
@@ -83,13 +140,41 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val versionAlignmentInProgress get() = AppSettings.versionAlignmentInProgress
         override val appDesignStyle get() = AppSettings.appDesignStyle
         override val playerLayoutMode get() = AppSettings.playerLayoutMode
+        override val playerInterfaceStyle get() = AppSettings.playerInterfaceStyle
+        override fun setPlayerInterfaceStyle(value: com.music.bitchord.data.settings.PlayerInterfaceStyle) = AppSettings.setPlayerInterfaceStyle(value)
+        override val playerWaveStyle get() = AppSettings.playerWaveStyle
+        override fun setPlayerWaveStyle(value: com.music.bitchord.data.settings.PlayerWaveStyle) = AppSettings.setPlayerWaveStyle(value)
+        override val playerElasticConfig get() = AppSettings.playerElasticConfig
+        override fun setPlayerElasticConfig(value: com.music.bitchord.data.settings.PlayerElasticConfig) = AppSettings.setPlayerElasticConfig(value)
+        override val activeTrackWaveform get() = AppSettings.activeTrackWaveform
+        override val liveAudioLevel get() = AppSettings.liveAudioLevel
         override val fullscreenArtworkLyricsStyle get() = AppSettings.fullscreenArtworkLyricsStyle
         override val enableBreathingAura get() = AppSettings.enableBreathingAura
+        override val landscapeFontScale get() = AppSettings.landscapeFontScale
+        override fun setLandscapeFontScale(value: com.music.bitchord.data.settings.LandscapeFontScale) = AppSettings.setLandscapeFontScale(value)
+        override val videoQuality get() = AppSettings.videoQuality
+        override fun setVideoQuality(value: com.music.bitchord.data.settings.VideoQuality) = AppSettings.setVideoQuality(value)
+        override val videoFullBleed get() = AppSettings.videoFullBleed
+        override fun setVideoFullBleed(value: Boolean) = AppSettings.setVideoFullBleed(value)
+        override val videoFill get() = AppSettings.videoFill
+        override fun setVideoFill(value: Boolean) = AppSettings.setVideoFill(value)
 
         override fun setLastPlayerScreen(value: LastPlayerScreen) = AppSettings.setLastPlayerScreen(value)
         override fun setLyricsOffsetMs(value: Int) = AppSettings.setLyricsOffsetMs(value)
         override fun setFullscreenArtworkLyricsStyle(value: com.music.bitchord.data.settings.FullscreenArtworkLyricsStyle) =
             AppSettings.setFullscreenArtworkLyricsStyle(value)
+        override fun requestTrackWaveform(trackId: String, durationMs: Long) {
+            AppSettings.onTrackWaveformRequested?.invoke(trackId, durationMs)
+        }
+        override fun setAnimatedCanvas(value: Boolean) = AppSettings.setAnimatedCanvas(value)
+        override fun setFullBleedArtwork(value: Boolean) = AppSettings.setFullBleedArtwork(value)
+        override fun setTapArtworkToToggleFullScreen(value: Boolean) = AppSettings.setTapArtworkToToggleFullScreen(value)
+        override fun setSmartFadeEnabled(value: Boolean) {
+            AppSettings.setActiveSmartFadeEnabled(value)
+            if (value) {
+                com.music.bitchord.playback.smart.AutomixModelManager.ensureModelsDownloaded(app)
+            }
+        }
     }
 
     override fun cachedCanvas(song: Song): CanvasArtwork? = CanvasRepository.cached(song)
@@ -99,13 +184,57 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     @Composable
     override fun CanvasVideo(spec: CanvasVideoSpec, modifier: Modifier) = AndroidCanvasVideo(spec, modifier)
 
+    override val musicVideoSupported: Boolean get() = true
+
+    override val pipSupported: Boolean
+        get() = pipSupportedProvider?.invoke() ?: false
+
+    override val inPictureInPicture: StateFlow<Boolean> get() = pipState.asStateFlow()
+
+    override fun enterPip(): Boolean =
+        onEnterPip?.invoke() ?: false
+
+    companion object {
+        var onEnterPip: (() -> Boolean)? = null
+        var pipSupportedProvider: (() -> Boolean)? = null
+        private val pipState = MutableStateFlow(false)
+
+        fun setInPipMode(active: Boolean) {
+            pipState.value = active
+        }
+    }
+
+    @Composable
+    override fun MusicVideo(
+        videoId: String,
+        fit: Boolean,
+        onRenderedChanged: (Boolean) -> Unit,
+        modifier: Modifier,
+        bottomFade: Float,
+    ) = AndroidMusicVideo(videoId, fit, onRenderedChanged, modifier, bottomFade = bottomFade)
+
+    override fun showsMusicVideoPicture(videoId: String): Boolean =
+        (!AppSettings.preferMusicOnly.value ||
+            MusicVideoEngine.isExplicitVideoOverride(videoId) ||
+            com.music.bitchord.data.innertube.StreamResolver.isKnownLive(videoId)) &&
+            !MusicVideoEngine.isPictureless(videoId)
+
+    override val musicVideoNoPictureIds: StateFlow<Set<String>>
+        get() = MusicVideoEngine.noPictureIds
+
+    override val musicVideoAspect: StateFlow<Float> get() = MusicVideoEngine.aspect
+
+    override val musicVideoQuality: StateFlow<MusicVideoQualityUi> get() = MusicVideoEngine.quality
+
+    override fun setMusicVideoQuality(height: Int?) = MusicVideoEngine.setQuality(height)
+
     @Composable
     override fun rememberRemoteArtworkUrl(song: Song?): String? =
         com.music.bitchord.ui.components.rememberRemoteArtworkUrl(song)
 
     // Lazy, all three: the player is not the first thing the process does, and
     // none of these objects should be woken for a launch that never opens it.
-    override val volume: SystemVolume by lazy { CastAwareVolume(MusicStreamVolume(app), scope) }
+    override val volume: SystemVolume by lazy { CastAwareVolume(MusicStreamVolume(app, scope), scope) }
 
     @Composable
     override fun rememberAudioOutputs(): List<AudioOutputDevice> {
@@ -125,6 +254,24 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         if (CastController.state.value.casting) CastController.disconnect(resumeHere = true)
         AudioRouting.select(id)
     }
+
+    override val playbackSpeed: StateFlow<Float> get() = AppSettings.spokenPlaybackSpeed
+
+    override fun setPlaybackSpeed(speed: Float) {
+        AppSettings.setSpokenPlaybackSpeed(speed)
+    }
+
+    override val podcastVideoEnabled: StateFlow<Boolean> get() = AppSettings.podcastVideoEnabled
+
+    override fun setPodcastVideoEnabled(enabled: Boolean) {
+        AppSettings.setPodcastVideoEnabled(enabled)
+    }
+
+    override val episodePlayedPercent: StateFlow<Map<String, Int>>
+        get() = com.music.bitchord.data.podcasts.EpisodeProgress.played
+
+    override val episodePositionMs: StateFlow<Map<String, Long>>
+        get() = com.music.bitchord.data.podcasts.EpisodeProgress.positions
 
     override val outputFormat: StateFlow<OutputFormatUi> by lazy {
         AudioOutputStatus.current
@@ -187,15 +334,20 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     }
 
     @Composable
-    override fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit) =
-        com.music.bitchord.ui.components.CastDialog(hazeState = hazeState, onDismiss = onDismiss)
+    override fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit, accentColor: Color?) =
+        com.music.bitchord.ui.components.CastDialog(
+            hazeState = hazeState,
+            onDismiss = onDismiss,
+            accentColor = accentColor,
+        )
 
     @Composable
-    override fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit) =
+    override fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit, accentColor: Color?) =
         com.music.bitchord.ui.components.AudioPipelineDialog(
             hazeState = hazeState,
             onDismiss = onDismiss,
             isPlaying = isPlaying,
+            accentColor = accentColor,
         )
 
     // The phone is the platform that can turn picked lyrics into a picture: a
@@ -209,7 +361,58 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         request: LyricsShareRequest,
         onDismiss: () -> Unit,
     ) = AndroidLyricsShareSheet(hazeState = hazeState, request = request, onDismiss = onDismiss)
+
+    @Composable
+    override fun ProvidePlayerOverlayBackdrop(
+        overlayActive: Boolean,
+        isPlaying: Boolean,
+        liveCanvasVisible: Boolean,
+        trackKey: String,
+        content: @Composable (backdropSourceModifier: Modifier) -> Unit,
+    ) {
+        val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+        val glassEnabled by liquidGlassFlow.collectAsStateWithLifecycle()
+        val captureEnabled = glassEnabled && !reduceDynamicBlur
+        val binding = rememberPacedPlayerBackdropBinding(
+            overlayOpen = overlayActive,
+            reduceDynamicBlur = reduceDynamicBlur,
+            liveCanvasVisible = liveCanvasVisible,
+            isPlaying = isPlaying,
+            trackKey = trackKey,
+            releaseDelayMs = PLAYER_OVERLAY_STILL_RELEASE_MS,
+            captureEnabled = captureEnabled,
+        )
+        CompositionLocalProvider(
+            LocalPlayerOverlayBackdrop provides if (captureEnabled) binding.backdrop else null,
+        ) {
+            content(binding.sourceModifier)
+        }
+    }
+
+    @Composable
+    override fun playerModalGlassModifier(
+        shape: CornerBasedShape,
+        accentColor: Color?,
+        freezeGeometry: () -> Boolean,
+    ): Modifier? = rememberPlayerLiquidGlassSurfaceModifier(
+        shape = shape,
+        accentColor = accentColor,
+        freezeGeometry = freezeGeometry,
+    )
+
+    @Composable
+    override fun playerControlGlassModifier(
+        shape: CornerBasedShape,
+        accentColor: Color?,
+        showBorder: Boolean,
+    ): Modifier? = rememberPlayerControlLiquidGlassModifier(
+        shape = shape,
+        accentColor = accentColor,
+        showBorder = showBorder,
+    )
 }
+
+private const val PLAYER_OVERLAY_STILL_RELEASE_MS = 400L
 
 private fun AudioOutputStatus.Snapshot.toOutputFormat(): OutputFormatUi {
     val encoding = AudioOutputStatus.encodingLabel(this)
@@ -265,31 +468,75 @@ private class CastAwareVolume(
  * The music stream's volume. Hardware keys and the system panel change it
  * behind the app's back, so Settings is watched and the level follows.
  */
-private class MusicStreamVolume(private val context: Context) : SystemVolume {
+private class MusicStreamVolume(context: Context, scope: CoroutineScope) : SystemVolume {
     private val manager = context.getSystemService(AudioManager::class.java)
-    private val _level = MutableStateFlow(read())
+    private val main = Handler(Looper.getMainLooper())
+    private data class FineSetting(val target: LocalVolumeTarget, val routeId: Int?)
+    private var fineSetting: FineSetting? = null
+    private val _level = MutableStateFlow(readIndex().toFloat() / max())
     override val level: StateFlow<Float> = _level.asStateFlow()
 
     init {
         context.contentResolver.registerContentObserver(
             Settings.System.CONTENT_URI,
             true,
-            object : ContentObserver(Handler(Looper.getMainLooper())) {
+            object : ContentObserver(main) {
                 override fun onChange(selfChange: Boolean) = refresh()
             },
         )
+        manager?.registerAudioDeviceCallback(object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = refresh()
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = refresh()
+        }, main)
+        scope.launch(Dispatchers.Main.immediate) {
+            AudioRouting.selectedId.collect { refresh() }
+        }
     }
 
-    private fun max(): Int = manager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+    private fun max() = manager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+    private fun readIndex() = manager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
 
-    private fun read(): Float =
-        (manager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0).toFloat() / max()
+    private fun route() = manager?.let { audio ->
+        AudioRouting.activeOf(audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS), AudioRouting.selectedId.value)
+    }
 
     override fun set(level: Float) {
-        manager?.setStreamVolume(AudioManager.STREAM_MUSIC, (level * max()).roundToInt(), 0)
+        val audio = manager ?: return
+        if (audio.isVolumeFixed) return
+        val route = route()
+        val supportsFine = route?.let { AudioRouting.kindOf(it.type) } in setOf(
+            AudioRouting.Kind.PHONE, AudioRouting.Kind.BLUETOOTH, AudioRouting.Kind.WIRED,
+        )
+        val target = localVolumeTarget(
+            level, max(), supportsFine,
+            min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(AudioManager.STREAM_MUSIC) else 0,
+        ) { index ->
+            if (Build.VERSION.SDK_INT >= 28 && route != null) {
+                runCatching { audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, index, route.type) }.getOrNull()
+            } else null
+        }
+        val previousIndex = readIndex()
+        if (supportsFine) {
+            fineSetting = FineSetting(target, route?.id)
+            LocalPlaybackVolume.gain = minOf(LocalPlaybackVolume.gain, target.gain)
+        } else {
+            clearFineSetting()
+        }
+        if (previousIndex != target.index) {
+            runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, target.index, 0) }
+        }
+        refresh()
     }
 
     override fun refresh() {
-        _level.value = read()
+        val index = readIndex()
+        val fine = fineSetting?.takeIf { it.target.index == index && it.routeId == route()?.id }
+        if (fine == null) clearFineSetting() else LocalPlaybackVolume.gain = fine.target.gain
+        _level.value = fine?.target?.displayed ?: index.toFloat() / max()
+    }
+
+    private fun clearFineSetting() {
+        fineSetting = null
+        LocalPlaybackVolume.gain = 1f
     }
 }

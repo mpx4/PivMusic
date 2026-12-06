@@ -14,9 +14,13 @@ param(
 
     [string]$ExplicitVersionName = "",
 
+    [string]$Abi = "",
+
     [switch]$NoBump,
 
     [switch]$Clean,
+
+    [switch]$NoDaemon,
 
     [switch]$Both,
 

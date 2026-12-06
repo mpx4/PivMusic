@@ -2,6 +2,14 @@ package com.music.bitchord.ui.components
 
 import com.music.bitchord.sharedui.resources.*
 import org.jetbrains.compose.resources.stringResource
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -28,10 +36,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
@@ -61,6 +72,10 @@ fun SearchField(
     /** What the empty field says it is for — the one part that changes per screen. */
     placeholder: String = stringResource(Res.string.search_hint),
     modifier: Modifier = Modifier,
+    containerColor: Color? = null,
+    shape: Shape = remember { SquirclePillShape() },
+    height: Dp = 46.dp,
+    animatePlaceholder: Boolean = false,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -74,12 +89,14 @@ fun SearchField(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (LocalSearchFieldOnSurface.current) {
-                    Modifier.fillMaxHeight()
-                } else {
-                    Modifier
-                        .height(46.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, remember { SquirclePillShape() })
+                when {
+                    containerColor != null -> Modifier
+                        .height(height)
+                        .background(containerColor, shape)
+                    LocalSearchFieldOnSurface.current -> Modifier.fillMaxHeight()
+                    else -> Modifier
+                        .height(height)
+                        .background(MaterialTheme.colorScheme.surfaceVariant, shape)
                 },
             )
             // Asymmetric: the magnifier is a button now and wants a real touch
@@ -103,17 +120,36 @@ fun SearchField(
                 .padding(6.dp),
         )
         Spacer(Modifier.width(4.dp))
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (query.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    // A narrow field (the phone's, beside the account photo)
-                    // must cut the hint short, not wrap it out of the pill.
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (animatePlaceholder) {
+                    AnimatedContent(
+                        targetState = placeholder,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 }) togetherWith
+                                (fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
+                        },
+                        label = "searchPlaceholderMorph",
+                    ) { targetHint ->
+                        Text(
+                            text = targetHint,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        // A narrow field (the phone's, beside the account photo)
+                        // must cut the hint short, not wrap it out of the pill.
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             BasicTextField(
                 value = query,

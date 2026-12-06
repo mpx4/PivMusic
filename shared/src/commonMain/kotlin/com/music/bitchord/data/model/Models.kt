@@ -1,5 +1,7 @@
 package com.music.bitchord.data.model
 
+import kotlin.math.roundToInt
+
 /** Tier of an item in the playback queue. */
 enum class QueueTier {
     /** Explicitly queued by user ("Play Next", "Add to Queue", or preserved user queue). */
@@ -20,6 +22,23 @@ data class ArtistRef(
     val name: String,
     val browseId: String? = null,
 )
+
+/**
+ * What a podcast episode's row on its show's page says beyond a track's.
+ */
+data class EpisodeInfo(
+    val description: String? = null,
+    val released: String? = null,
+    val playedPercent: Int = 0,
+    val showId: String? = null,
+    val views: String? = null,
+)
+
+/** Whether this item is a podcast episode. */
+val Song.isEpisode: Boolean get() = episode != null
+
+/** Whether this track is spoken-word audio (podcast episode or audiobook chapter). */
+val Song.isSpokenWord: Boolean get() = isEpisode || isAudiobook
 
 /** A playable YouTube Music track. */
 data class Song(
@@ -120,6 +139,14 @@ data class Song(
     val playbackSourceType: PlaybackSourceType? = null,
     /** Browse id for an album, playlist, or other source page. */
     val playbackSourceId: String? = null,
+    /** True when this track is a 24/7 or active live broadcast stream (HLS). */
+    val isLive: Boolean = false,
+    /** Live viewer count label when advertised (e.g. "1.2K watching"). */
+    val liveViewersText: String? = null,
+    /** Podcast episode metadata when this entry represents a podcast episode. */
+    val episode: EpisodeInfo? = null,
+    /** True when this entry represents an audiobook chapter (e.g. LibriVox). */
+    val isAudiobook: Boolean = false,
 ) {
     /** Legacy derived property: true if and only if [queueTier] is [QueueTier.AUTOPLAY]. */
     val fromAutoplay: Boolean get() = queueTier == QueueTier.AUTOPLAY
@@ -180,6 +207,8 @@ data class Song(
         playbackSource = playbackSource,
         playbackSourceType = playbackSourceType,
         playbackSourceId = playbackSourceId,
+        episode = null,
+        isAudiobook = false,
     )
 }
 
@@ -240,6 +269,31 @@ fun Song.isSameTrackAs(other: Song?): Boolean {
  */
 fun Song.durationMillis(): Long = durationText.durationMillis()
 
+/**
+ * Formats remaining playback time for a partially played podcast episode or audiobook chapter
+ * (e.g. `"1h 12m left"`, `"48m left"`, `"<1m left"`). Returns null when total duration is unknown.
+ */
+fun Song.formatEpisodeRemainingText(playedPercent: Int, savedPosMs: Long?): String? {
+    if (playedPercent <= 0 || playedPercent >= 95) return null
+    val totalMs = durationMillis()
+    if (totalMs <= 0L) return null
+    val remainingMs = if (savedPosMs != null && savedPosMs > 0L) {
+        (totalMs - savedPosMs).coerceAtLeast(0L)
+    } else {
+        (totalMs * (100 - playedPercent)) / 100L
+    }
+    val totalMinutes = (remainingMs / 60_000L).toInt()
+    return when {
+        totalMinutes <= 0 -> "<1m left"
+        totalMinutes >= 60 -> {
+            val h = totalMinutes / 60
+            val m = totalMinutes % 60
+            if (m > 0) "${h}h ${m}m left" else "${h}h left"
+        }
+        else -> "${totalMinutes}m left"
+    }
+}
+
 /** As [Song.durationMillis], for a `M:SS` or `H:MM:SS` string on its own. */
 fun String?.durationMillis(): Long {
     val parts = this?.trim()?.takeIf { it.isNotEmpty() }?.split(":") ?: return 0L
@@ -290,6 +344,27 @@ const val NOTIFICATION_ART_PX = 544
  */
 const val PLAYER_ART_PX = 1200
 
+/**
+ * The smallest copy of the player's artwork worth asking for.
+ *
+ * A window narrower than this would be served a copy bigger than it can show,
+ * which costs bytes and decode time for pixels nobody sees. This is the floor
+ * under that.
+ */
+const val MIN_PLAYER_ART_PX = 640
+
+/**
+ * The player's artwork size in pixels: the width of the window the player is
+ * drawn in, capped at the largest rung on the ladder.
+ *
+ * Asking for the window's size rather than the largest rung stops the player
+ * from decoding a cover larger than the screen it is drawn on.
+ */
+fun playerArtPx(windowWidthDp: Float, density: Float): Int {
+    val px = (windowWidthDp * density).roundToInt()
+    return px.coerceIn(MIN_PLAYER_ART_PX, PLAYER_ART_PX)
+}
+
 enum class BrowseType { ALBUM, ARTIST, PLAYLIST, OTHER }
 
 /** A queue-level origin shown above Now Playing, in the style of Spotify. */
@@ -333,6 +408,26 @@ enum class SearchFilter(
     ALBUMS("Albums", "EgWKAQIYAWoKEAkQChAFEAMQBA==", "EgWKAQIYAWoKEAUQCRADEAoYBA=="),
     ARTISTS("Artists", "EgWKAQIgAWoKEAkQChAFEAMQBA==", "EgWKAQIgAWoKEAUQCRADEAoYBA=="),
     PLAYLISTS("Playlists", "EgWKAQIoAWoKEAkQChAFEAMQBA==", "EgWKAQIoAWoKEAUQCRADEAoYBA=="),
+    LIVE("Live Stations", "EgJAAQ==", null),
+}
+
+/** Filter categories for the 24/7 Live Stations showcase on the Radio tab. */
+enum class LiveStationCategory(val label: String) {
+    ALL("All"),
+    ARTIST_STATIONS("Artist Stations"),
+    LOFI_CHILL("Lo-Fi & Chill"),
+    HITS("Hits"),
+    HIPHOP_RNB("Hip-Hop & R&B"),
+    ELECTRONIC_EDM("Electronic & EDM"),
+    ROCK_POP("Rock & Pop"),
+    JAZZ_CAFE("Jazz & Cafe"),
+}
+
+/** Sorting criteria for the full Live Stations directory screen. */
+enum class LiveStationSort(val label: String) {
+    VIEWERS("Most Listened"),
+    NAME("Title (A–Z)"),
+    CATEGORY("Category"),
 }
 
 /** A card in a home-feed carousel: either a track (videoId) or an album/playlist (browseId). */
@@ -342,7 +437,37 @@ data class ShelfItem(
     val thumbnailUrl: String?,
     val videoId: String?,
     val browseId: String?,
+    val isVideo: Boolean = false,
+    val isLive: Boolean = false,
+    val liveViewersText: String? = null,
+    val liveCategory: LiveStationCategory? = null,
+    val libraryAddedAt: Long? = null,
+    val browseType: BrowseType? = null,
+    val artistIds: List<String> = emptyList(),
+    val durationText: String? = null,
+    val isPodcastEpisode: Boolean = false,
 )
+
+/** What the browse id of a podcast show's page starts with. */
+const val PODCAST_SHOW_PREFIX = "MPSP"
+
+/** Whether this card is a podcast show: opens the show's page, plays nothing by itself. */
+val ShelfItem.isPodcastShow: Boolean
+    get() = videoId == null && browseId?.startsWith(PODCAST_SHOW_PREFIX) == true
+
+private val PODCAST_LIST_IDS = setOf("VLSE", "SE", "VLRDPN", "RDPN")
+
+/** Whether this card represents podcast content rather than music. */
+val ShelfItem.isPodcast: Boolean
+    get() = isPodcastShow || isPodcastEpisode || durationText != null ||
+        browseId in PODCAST_LIST_IDS || browseId?.startsWith("spotify:show:") == true ||
+        browseId?.startsWith("spotify:episode:") == true
+
+/** Filters podcast items and shelves out of music feeds. */
+fun List<HomeShelf>.withoutPodcasts(): List<HomeShelf> = mapNotNull { shelf ->
+    val music = shelf.items.filterNot { it.isPodcast }
+    if (music.isEmpty()) null else shelf.copy(items = music)
+}
 
 /** The signed-in Google account, as YouTube Music reports it. */
 data class Account(
@@ -438,6 +563,12 @@ data class MoodGenre(
     val thumbnailUrl: String? = null,
     /** YouTube Music's own stripe colour for the button, as ARGB; null when the button carries none. */
     val stripeColor: Long? = null,
+)
+
+/** A personalised mix paired with its English title for localization-safe grouping. */
+data class KeyedMix(
+    val item: ShelfItem,
+    val englishTitle: String,
 )
 
 /**
