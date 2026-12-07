@@ -372,6 +372,7 @@ object ChordPlayIdentityStore {
                         }
                     }
                 }
+            }
             found
                 .distinctBy { it.code to it.name.lowercase(Locale.ROOT) }
                 .sortedByDescending { it.updatedAt }
